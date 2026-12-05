@@ -226,6 +226,8 @@ export default {
     aiKeyPlaceholder: 'xai-... (leave blank to keep existing key)',
     aiKeySavedPreview: 'Saved key: {preview}',
     aiModelLabel: 'Model',
+    aiRefreshModels: 'Fetch from xAI',
+    aiModelsLive: 'Live from xAI',
     aiBaseUrlLabel: 'API Base URL',
     aiSave: 'Save settings',
     aiSaving: 'Saving...',

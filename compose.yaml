@@ -23,7 +23,7 @@ services:
       GUEST_LOGIN_ENABLED: ${GUEST_LOGIN_ENABLED:-true}
       XAI_API_KEY: ${XAI_API_KEY:-}
       XAI_API_BASE: ${XAI_API_BASE:-https://api.x.ai/v1}
-      XAI_MODEL: ${XAI_MODEL:-grok-3-mini}
+      XAI_MODEL: ${XAI_MODEL:-grok-4.7}
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://127.0.0.1:18093/api/health >/dev/null']
       interval: 30s

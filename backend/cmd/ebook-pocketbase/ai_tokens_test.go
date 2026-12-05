@@ -263,13 +263,13 @@ func TestAskGrokChatEndpoint(t *testing.T) {
 			capturedPrompt = payload.Messages[0].Content
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"model":"grok-3-mini","choices":[{"message":{"content":"Raft splits consensus into leader election and log replication [p.2]."}}]}`))
+		_, _ = w.Write([]byte(`{"model":"grok-4.7","choices":[{"message":{"content":"Raft splits consensus into leader election and log replication [p.2]."}}]}`))
 	}))
 	defer mockXAI.Close()
 
 	t.Setenv("XAI_API_BASE", mockXAI.URL)
 	t.Setenv("XAI_API_KEY", "xai-test-key")
-	t.Setenv("XAI_MODEL", "grok-3-mini")
+	t.Setenv("XAI_MODEL", "grok-4.7")
 
 	baseURL := startTestServer(t, app)
 
@@ -289,7 +289,7 @@ func TestAskGrokChatEndpoint(t *testing.T) {
 	if err := json.NewDecoder(statusResp.Body).Decode(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status.Provider != "xai" || !status.Configured || status.Model != "grok-3-mini" {
+	if status.Provider != "xai" || !status.Configured || status.Model != "grok-4.7" {
 		t.Fatalf("unexpected /api/ai/status: %+v", status)
 	}
 
@@ -381,13 +381,18 @@ func TestPerUserXAISettingsIsolation(t *testing.T) {
 	var seenAuth, seenModel string
 	mockXAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenAuth = r.Header.Get("Authorization")
+		if r.URL.Path == "/models" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"grok-4.7"},{"id":"grok-4.20-non-reasoning"},{"id":"grok-imagine-image"}]}`))
+			return
+		}
 		var payload struct {
 			Model string `json:"model"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&payload)
 		seenModel = payload.Model
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"model":"grok-4","choices":[{"message":{"content":"ok"}}]}`))
+		_, _ = w.Write([]byte(`{"model":"grok-4.7","choices":[{"message":{"content":"ok"}}]}`))
 	}))
 	defer mockXAI.Close()
 
@@ -395,7 +400,7 @@ func TestPerUserXAISettingsIsolation(t *testing.T) {
 
 	// User A saves personal xAI key + custom model + base URL
 	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/ai/settings",
-		strings.NewReader(`{"api_key":"xai-secret-user-a-9999","model":"grok-4","base_url":"`+mockXAI.URL+`"}`))
+		strings.NewReader(`{"api_key":"xai-secret-user-a-9999","model":"grok-4.7","base_url":"`+mockXAI.URL+`"}`))
 	putReq.Header.Set("Authorization", "Bearer "+tokenA)
 	putReq.Header.Set("Content-Type", "application/json")
 	putResp, err := http.DefaultClient.Do(putReq)
@@ -416,11 +421,30 @@ func TestPerUserXAISettingsIsolation(t *testing.T) {
 	if err := json.NewDecoder(putResp.Body).Decode(&settingsA); err != nil {
 		t.Fatal(err)
 	}
-	if !settingsA.Configured || settingsA.Source != "user" || !settingsA.HasUserKey || settingsA.Model != "grok-4" {
+	if !settingsA.Configured || settingsA.Source != "user" || !settingsA.HasUserKey || settingsA.Model != "grok-4.7" {
 		t.Fatalf("unexpected settingsA: %+v", settingsA)
 	}
 	if strings.Contains(settingsA.KeyPreview, "secret-user-a") {
 		t.Fatalf("key_preview must be masked, got %q", settingsA.KeyPreview)
+	}
+
+	// User A live model discovery filters out image models
+	modelsReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/ai/models", nil)
+	modelsReq.Header.Set("Authorization", "Bearer "+tokenA)
+	modelsResp, err := http.DefaultClient.Do(modelsReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer modelsResp.Body.Close()
+	var modelsOut struct {
+		Models []string `json:"models"`
+		Live   bool     `json:"live"`
+	}
+	if err := json.NewDecoder(modelsResp.Body).Decode(&modelsOut); err != nil {
+		t.Fatal(err)
+	}
+	if !modelsOut.Live || len(modelsOut.Models) != 2 || modelsOut.Models[0] != "grok-4.7" {
+		t.Fatalf("unexpected /api/ai/models: %+v", modelsOut)
 	}
 
 	// User B must NOT see or use User A's key
@@ -453,7 +477,7 @@ func TestPerUserXAISettingsIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = chatAResp.Body.Close()
-	if chatAResp.StatusCode != http.StatusOK || seenAuth != "Bearer xai-secret-user-a-9999" || seenModel != "grok-4" {
+	if chatAResp.StatusCode != http.StatusOK || seenAuth != "Bearer xai-secret-user-a-9999" || seenModel != "grok-4.7" {
 		t.Fatalf("user A chat mismatch: status=%d auth=%q model=%q", chatAResp.StatusCode, seenAuth, seenModel)
 	}
 

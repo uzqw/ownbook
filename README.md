@@ -89,7 +89,7 @@ variables:
 ```bash
 XAI_API_KEY=xai-...
 XAI_API_BASE=https://api.x.ai/v1
-XAI_MODEL=grok-3-mini
+XAI_MODEL=grok-4.7
 ```
 
 ## Embedded MCP Server (Grok Remote MCP Ready)
@@ -119,7 +119,7 @@ client = OpenAI(
 )
 
 response = client.responses.create(
-    model="grok-4",
+    model="grok-4.7",
     input="List my books in ownbook and summarize chapter 1 of the most recent one.",
     tools=[
         {
@@ -140,7 +140,7 @@ import { xai } from '@ai-sdk/xai'
 import { generateText } from 'ai'
 
 const result = await generateText({
-  model: xai('grok-4'),
+  model: xai('grok-4.7'),
   prompt: 'Check my reading progress and synthesize my latest notes.',
   tools: {
     ownbook: xai.tools.mcpServer({

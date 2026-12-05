@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Check, Copy, KeyRound, Loader2, Plus, Save, Sparkles, Terminal, Trash2 } from '@lucide/vue'
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Terminal,
+  Trash2,
+} from '@lucide/vue'
 import { aiApi, authApi, mcpTokensApi } from '@/services/api'
 import type { AiStatus, CreatedMcpToken, McpTokenSummary } from '@/services/api'
 import { currentUser, pb } from '@/services/pocketbase'
@@ -24,11 +35,18 @@ const activeSnippet = ref<'grok-python' | 'grok-vercel' | 'mcp-json'>('grok-pyth
 
 // Per-account xAI settings form
 const xaiKeyInput = ref('')
-const xaiModelInput = ref('grok-3-mini')
+const xaiModelInput = ref('grok-4.7')
 const xaiBaseUrlInput = ref('https://api.x.ai/v1')
 const savingAi = ref(false)
 const savedAiFeedback = ref(false)
-const presetModels = ['grok-3-mini', 'grok-3', 'grok-4']
+const loadingModels = ref(false)
+const liveModelsLoaded = ref(false)
+const presetModels = ref<string[]>([
+  'grok-4.7',
+  'grok-4.20-non-reasoning',
+  'grok-4.20-reasoning',
+  'grok-4.20-multi-agent-0309',
+])
 
 const isGuestUser = computed(() => {
   const email = currentUser()?.email?.toLowerCase() || ''
@@ -54,7 +72,7 @@ client = OpenAI(
 )
 
 response = client.responses.create(
-    model="grok-4",
+    model="grok-4.7",
     input="List my books in ownbook and summarize chapter 1 of the most recent one.",
     tools=[
         {
@@ -73,7 +91,7 @@ const grokVercelSnippet = computed(
 import { generateText } from 'ai'
 
 const result = await generateText({
-  model: xai('grok-4'),
+  model: xai('grok-4.7'),
   prompt: 'Search my ownbook library for key notes and summarize what I read recently.',
   tools: {
     ownbook: xai.tools.mcpServer({
@@ -122,6 +140,21 @@ async function copyText(key: string, value: string) {
   }
 }
 
+async function refreshModels() {
+  loadingModels.value = true
+  try {
+    const res = await aiApi.models()
+    if (res.models?.length) {
+      presetModels.value = res.models
+      liveModelsLoaded.value = Boolean(res.live)
+    }
+  } catch {
+    // Keep built-in latest defaults
+  } finally {
+    loadingModels.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -133,9 +166,10 @@ async function load() {
     ])
     tokens.value = tokenItems
     aiStatus.value = status
-    xaiModelInput.value = status.model || 'grok-3-mini'
+    xaiModelInput.value = status.model || 'grok-4.7'
     xaiBaseUrlInput.value = status.base_url || 'https://api.x.ai/v1'
     guestEmail.value = guest.enabled && guest.email ? guest.email : ''
+    void refreshModels()
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('integrations.loadFailed')
   } finally {
@@ -150,12 +184,13 @@ async function saveAiSettings() {
   try {
     const updated = await aiApi.saveSettings({
       api_key: xaiKeyInput.value.trim() || undefined,
-      model: xaiModelInput.value.trim() || 'grok-3-mini',
+      model: xaiModelInput.value.trim() || 'grok-4.7',
       base_url: xaiBaseUrlInput.value.trim() || 'https://api.x.ai/v1',
     })
     aiStatus.value = updated
     xaiKeyInput.value = ''
     savedAiFeedback.value = true
+    void refreshModels()
     window.setTimeout(() => {
       savedAiFeedback.value = false
     }, 2000)
@@ -174,8 +209,9 @@ async function clearAiSettings() {
     const status = await aiApi.getSettings()
     aiStatus.value = status
     xaiKeyInput.value = ''
-    xaiModelInput.value = status.model || 'grok-3-mini'
+    xaiModelInput.value = status.model || 'grok-4.7'
     xaiBaseUrlInput.value = status.base_url || 'https://api.x.ai/v1'
+    void refreshModels()
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('integrations.loadFailed')
   } finally {
@@ -303,8 +339,23 @@ onMounted(load)
             </label>
 
             <label class="grid gap-1 text-xs font-bold text-[#384c3d]">
-              <span>{{ t('integrations.aiModelLabel') }}</span>
-              <Input v-model="xaiModelInput" placeholder="grok-3-mini" />
+              <span class="flex items-center justify-between gap-2">
+                <span>{{ t('integrations.aiModelLabel') }}</span>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0f7643] hover:underline"
+                  :disabled="loadingModels"
+                  @click="refreshModels"
+                >
+                  <RefreshCw class="size-3" :class="{ 'animate-spin': loadingModels }" />
+                  {{
+                    liveModelsLoaded
+                      ? t('integrations.aiModelsLive')
+                      : t('integrations.aiRefreshModels')
+                  }}
+                </button>
+              </span>
+              <Input v-model="xaiModelInput" placeholder="grok-4.7" />
               <div class="flex flex-wrap gap-1 pt-0.5">
                 <button
                   v-for="preset in presetModels"

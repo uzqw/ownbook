@@ -15,7 +15,7 @@ def main() -> None:
     api_key = os.environ["XAI_API_KEY"]
     mcp_url = os.environ["OWNBOOK_MCP_URL"]
     mcp_token = os.environ["OWNBOOK_MCP_TOKEN"]
-    model = os.environ.get("XAI_MODEL", "grok-4")
+    model = os.environ.get("XAI_MODEL", "grok-4.7")
 
     client = OpenAI(
         api_key=api_key,

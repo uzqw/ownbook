@@ -17,12 +17,19 @@ import (
 
 const (
 	defaultXAIBaseURL  = "https://api.x.ai/v1"
-	defaultXAIModel    = "grok-3-mini"
+	defaultXAIModel    = "grok-4.7"
 	aiMaxContextBytes  = 24 * 1024
 	aiMaxHistoryTurns  = 10
 	aiRequestTimeout   = 60 * time.Second
 	aiMaxRequestLength = 64 * 1024
 )
+
+var defaultXAIModelPresets = []string{
+	"grok-4.7",
+	"grok-4.20-non-reasoning",
+	"grok-4.20-reasoning",
+	"grok-4.20-multi-agent-0309",
+}
 
 type aiChatMessage struct {
 	Role    string `json:"role"`
@@ -186,9 +193,8 @@ func loadAIContextPages(app core.App, book *core.Record, pageNumber int) (string
 
 func callXAIChatCompletion(ctx context.Context, baseURL, apiKey, model string, messages []aiChatMessage) (string, string, error) {
 	reqBody := map[string]any{
-		"model":       model,
-		"messages":    messages,
-		"temperature": 0.3,
+		"model":    model,
+		"messages": messages,
 	}
 	encoded, err := json.Marshal(reqBody)
 	if err != nil {
@@ -244,6 +250,52 @@ func callXAIChatCompletion(ctx context.Context, baseURL, apiKey, model string, m
 	return strings.TrimSpace(parsed.Choices[0].Message.Content), usedModel, nil
 }
 
+func fetchXAIModels(ctx context.Context, baseURL, apiKey string) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request xAI models: %w", err)
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read xAI models response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("xAI models API (%d): %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+	}
+
+	var parsed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(bodyBytes, &parsed); err != nil {
+		return nil, fmt.Errorf("decode xAI models response: %w", err)
+	}
+	seen := make(map[string]struct{}, len(parsed.Data))
+	models := make([]string, 0, len(parsed.Data))
+	for _, item := range parsed.Data {
+		id := strings.TrimSpace(item.ID)
+		if id == "" || strings.Contains(id, "imagine") || strings.Contains(id, "image") || strings.Contains(id, "video") {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		models = append(models, id)
+	}
+	return models, nil
+}
+
 func registerAIRoutes(app core.App, e *core.ServeEvent) {
 	statusHandler := func(re *core.RequestEvent) error {
 		user, err := requireUserSession(app, re)
@@ -255,6 +307,37 @@ func registerAIRoutes(app core.App, e *core.ServeEvent) {
 
 	e.Router.GET("/api/ai/status", statusHandler)
 	e.Router.GET("/api/ai/settings", statusHandler)
+
+	e.Router.GET("/api/ai/models", func(re *core.RequestEvent) error {
+		user, err := requireUserSession(app, re)
+		if err != nil {
+			return err
+		}
+		cfg := resolveUserAIConfig(app, user.Id)
+		if cfg.apiKey == "" {
+			return re.JSON(http.StatusOK, map[string]any{
+				"models": defaultXAIModelPresets,
+				"live":   false,
+			})
+		}
+		models, err := fetchXAIModels(re.Request.Context(), cfg.baseURL, cfg.apiKey)
+		if err != nil || len(models) == 0 {
+			return re.JSON(http.StatusOK, map[string]any{
+				"models": defaultXAIModelPresets,
+				"live":   false,
+				"warning": func() string {
+					if err != nil {
+						return err.Error()
+					}
+					return ""
+				}(),
+			})
+		}
+		return re.JSON(http.StatusOK, map[string]any{
+			"models": models,
+			"live":   true,
+		})
+	})
 
 	e.Router.PUT("/api/ai/settings", func(re *core.RequestEvent) error {
 		user, err := requireUserSession(app, re)

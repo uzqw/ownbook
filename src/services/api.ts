@@ -38,6 +38,12 @@ export interface AiStatus {
   server_fallback_configured: boolean
 }
 
+export interface AiModelsResponse {
+  models: string[]
+  live: boolean
+  warning?: string
+}
+
 export interface GuestLoginStatus {
   enabled: boolean
   email?: string
@@ -366,6 +372,9 @@ export const aiApi = {
     return authedJsonFetch<void>('/api/ai/settings', {
       method: 'DELETE',
     })
+  },
+  models(): Promise<AiModelsResponse> {
+    return authedJsonFetch<AiModelsResponse>('/api/ai/models')
   },
   chat(payload: {
     book_id: string

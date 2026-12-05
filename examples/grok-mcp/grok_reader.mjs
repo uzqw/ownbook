@@ -7,7 +7,7 @@ const prompt =
 
 const mcpUrl = process.env.OWNBOOK_MCP_URL
 const mcpToken = process.env.OWNBOOK_MCP_TOKEN
-const modelName = process.env.XAI_MODEL || 'grok-4'
+const modelName = process.env.XAI_MODEL || 'grok-4.7'
 
 if (!process.env.XAI_API_KEY || !mcpUrl || !mcpToken) {
   console.error('Set XAI_API_KEY, OWNBOOK_MCP_URL, and OWNBOOK_MCP_TOKEN before running.')

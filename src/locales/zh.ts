@@ -220,6 +220,8 @@ export default {
     aiKeyPlaceholder: 'xai-...（留空则保留已保存的 Key）',
     aiKeySavedPreview: '已保存 Key：{preview}',
     aiModelLabel: '模型',
+    aiRefreshModels: '从 xAI 拉取',
+    aiModelsLive: '已同步 xAI',
     aiBaseUrlLabel: 'API Base URL',
     aiSave: '保存配置',
     aiSaving: '保存中...',
