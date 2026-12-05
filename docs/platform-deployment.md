@@ -41,7 +41,8 @@ To deploy on the shared `cicd-observability` Docker network (which disables dire
 port publishing so Caddy owns port `18094`):
 
 ```bash
-task deploy:image
+make deploy-image
+# or: cd backend && go run ./cmd/ownbook-ctl deploy-image
 ```
 
 ## Build mirrors (optional)

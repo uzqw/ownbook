@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Check, Copy, KeyRound, Loader2, Plus, Sparkles, Terminal, Trash2 } from '@lucide/vue'
-import { aiApi, mcpTokensApi } from '@/services/api'
+import { Check, Copy, KeyRound, Loader2, Plus, Save, Sparkles, Terminal, Trash2 } from '@lucide/vue'
+import { aiApi, authApi, mcpTokensApi } from '@/services/api'
 import type { AiStatus, CreatedMcpToken, McpTokenSummary } from '@/services/api'
-import { pb } from '@/services/pocketbase'
+import { currentUser, pb } from '@/services/pocketbase'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
@@ -13,6 +13,7 @@ const { t } = useI18n()
 
 const tokens = ref<McpTokenSummary[]>([])
 const aiStatus = ref<AiStatus | null>(null)
+const guestEmail = ref('')
 const loading = ref(true)
 const error = ref('')
 const tokenName = ref('Grok Remote MCP')
@@ -20,6 +21,19 @@ const creating = ref(false)
 const newlyCreated = ref<CreatedMcpToken | null>(null)
 const copiedKey = ref('')
 const activeSnippet = ref<'grok-python' | 'grok-vercel' | 'mcp-json'>('grok-python')
+
+// Per-account xAI settings form
+const xaiKeyInput = ref('')
+const xaiModelInput = ref('grok-3-mini')
+const xaiBaseUrlInput = ref('https://api.x.ai/v1')
+const savingAi = ref(false)
+const savedAiFeedback = ref(false)
+const presetModels = ['grok-3-mini', 'grok-3', 'grok-4']
+
+const isGuestUser = computed(() => {
+  const email = currentUser()?.email?.toLowerCase() || ''
+  return Boolean(guestEmail.value && email === guestEmail.value.toLowerCase())
+})
 
 const mcpEndpoint = computed(() => {
   const base = (pb.baseUrl || window.location.origin).replace(/\/+$/, '')
@@ -112,13 +126,60 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [tokenItems, status] = await Promise.all([mcpTokensApi.list(), aiApi.status()])
+    const [tokenItems, status, guest] = await Promise.all([
+      mcpTokensApi.list(),
+      aiApi.getSettings(),
+      authApi.guestStatus().catch(() => ({ enabled: false, email: '' })),
+    ])
     tokens.value = tokenItems
     aiStatus.value = status
+    xaiModelInput.value = status.model || 'grok-3-mini'
+    xaiBaseUrlInput.value = status.base_url || 'https://api.x.ai/v1'
+    guestEmail.value = guest.enabled && guest.email ? guest.email : ''
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('integrations.loadFailed')
   } finally {
     loading.value = false
+  }
+}
+
+async function saveAiSettings() {
+  savingAi.value = true
+  error.value = ''
+  savedAiFeedback.value = false
+  try {
+    const updated = await aiApi.saveSettings({
+      api_key: xaiKeyInput.value.trim() || undefined,
+      model: xaiModelInput.value.trim() || 'grok-3-mini',
+      base_url: xaiBaseUrlInput.value.trim() || 'https://api.x.ai/v1',
+    })
+    aiStatus.value = updated
+    xaiKeyInput.value = ''
+    savedAiFeedback.value = true
+    window.setTimeout(() => {
+      savedAiFeedback.value = false
+    }, 2000)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : t('integrations.loadFailed')
+  } finally {
+    savingAi.value = false
+  }
+}
+
+async function clearAiSettings() {
+  savingAi.value = true
+  error.value = ''
+  try {
+    await aiApi.clearSettings()
+    const status = await aiApi.getSettings()
+    aiStatus.value = status
+    xaiKeyInput.value = ''
+    xaiModelInput.value = status.model || 'grok-3-mini'
+    xaiBaseUrlInput.value = status.base_url || 'https://api.x.ai/v1'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : t('integrations.loadFailed')
+  } finally {
+    savingAi.value = false
   }
 }
 
@@ -190,48 +251,132 @@ onMounted(load)
     </div>
 
     <div v-else class="flex flex-col gap-5">
-      <!-- Endpoint + AI Status -->
-      <div class="grid gap-4 grid-cols-1 lg:grid-cols-2">
-        <div class="library-card rounded-2xl p-4 sm:p-5">
-          <div class="flex items-center gap-2 mb-2">
-            <Terminal class="size-4 text-[#0f7643]" />
-            <h2 class="text-sm font-extrabold text-[#0f1e14]">
-              {{ t('integrations.endpointTitle') }}
+      <!-- Per-Account xAI (Grok) Settings -->
+      <div class="library-card rounded-2xl p-4 sm:p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <div class="flex items-center gap-2">
+            <Sparkles class="size-4 text-[#0f7643]" />
+            <h2 class="text-base font-extrabold text-[#0f1e14]">
+              {{ t('integrations.aiStatusTitle') }}
             </h2>
           </div>
-          <p class="text-xs text-[#4a5c50] mb-3">{{ t('integrations.endpointHint') }}</p>
-          <div class="flex items-center gap-2">
-            <code
-              class="flex-1 truncate rounded-lg border border-emerald-500/15 bg-[#f4f8f5] px-3 py-2 text-xs font-semibold text-[#0f1e14]"
-              >{{ mcpEndpoint }}</code
-            >
-            <Button size="sm" variant="outline" @click="copyText('endpoint', mcpEndpoint)">
-              <Check v-if="copiedKey === 'endpoint'" class="size-3.5 text-[#0f7643]" />
-              <Copy v-else class="size-3.5" />
-              {{ copiedKey === 'endpoint' ? t('integrations.copied') : t('integrations.copy') }}
-            </Button>
-          </div>
+          <Badge
+            :tone="
+              aiStatus?.source === 'user'
+                ? 'green'
+                : aiStatus?.source === 'server'
+                  ? 'slate'
+                  : 'amber'
+            "
+          >
+            {{
+              aiStatus?.source === 'user'
+                ? t('integrations.aiUserConfigured')
+                : aiStatus?.source === 'server'
+                  ? t('integrations.aiServerFallback')
+                  : t('integrations.aiNotConfigured')
+            }}
+          </Badge>
+        </div>
+        <p class="text-xs text-[#4a5c50] mb-4">{{ t('integrations.aiStatusHint') }}</p>
+
+        <div
+          v-if="isGuestUser"
+          class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+        >
+          {{ t('integrations.aiGuestNotice') }}
         </div>
 
-        <div class="library-card rounded-2xl p-4 sm:p-5">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <div class="flex items-center gap-2">
-              <Sparkles class="size-4 text-[#0f7643]" />
-              <h2 class="text-sm font-extrabold text-[#0f1e14]">
-                {{ t('integrations.aiStatusTitle') }}
-              </h2>
-            </div>
-            <Badge :tone="aiStatus?.configured ? 'green' : 'amber'">
-              {{ aiStatus?.configured ? t('integrations.aiConfigured') : 'BYOK' }}
-            </Badge>
+        <form class="space-y-3" @submit.prevent="saveAiSettings">
+          <div class="grid gap-3 grid-cols-1 md:grid-cols-2">
+            <label class="grid gap-1 text-xs font-bold text-[#384c3d]">
+              <span>{{ t('integrations.aiKeyLabel') }}</span>
+              <Input
+                v-model="xaiKeyInput"
+                type="password"
+                autocomplete="off"
+                :placeholder="t('integrations.aiKeyPlaceholder')"
+              />
+              <span v-if="aiStatus?.has_user_key" class="text-[11px] font-semibold text-[#0f7643]">
+                {{ t('integrations.aiKeySavedPreview', { preview: aiStatus.key_preview }) }}
+              </span>
+            </label>
+
+            <label class="grid gap-1 text-xs font-bold text-[#384c3d]">
+              <span>{{ t('integrations.aiModelLabel') }}</span>
+              <Input v-model="xaiModelInput" placeholder="grok-3-mini" />
+              <div class="flex flex-wrap gap-1 pt-0.5">
+                <button
+                  v-for="preset in presetModels"
+                  :key="preset"
+                  type="button"
+                  class="rounded-md border px-2 py-0.5 text-[11px] font-semibold transition"
+                  :class="
+                    xaiModelInput === preset
+                      ? 'border-[#0f7643] bg-emerald-50 text-[#0f7643]'
+                      : 'border-emerald-500/15 text-[#4a5c50] hover:bg-[#f4f8f5]'
+                  "
+                  @click="xaiModelInput = preset"
+                >
+                  {{ preset }}
+                </button>
+              </div>
+            </label>
           </div>
-          <p class="text-xs text-[#4a5c50]">
-            {{
-              aiStatus?.configured
-                ? t('integrations.aiModel', { model: aiStatus.model })
-                : t('integrations.aiNotConfigured')
-            }}
-          </p>
+
+          <label class="grid gap-1 text-xs font-bold text-[#384c3d]">
+            <span>{{ t('integrations.aiBaseUrlLabel') }}</span>
+            <Input v-model="xaiBaseUrlInput" placeholder="https://api.x.ai/v1" />
+          </label>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <Button type="submit" size="sm" :disabled="savingAi">
+              <Loader2 v-if="savingAi" class="size-3.5 animate-spin" />
+              <Check v-else-if="savedAiFeedback" class="size-3.5" />
+              <Save v-else class="size-3.5" />
+              {{
+                savingAi
+                  ? t('integrations.aiSaving')
+                  : savedAiFeedback
+                    ? t('integrations.aiSaved')
+                    : t('integrations.aiSave')
+              }}
+            </Button>
+            <Button
+              v-if="aiStatus?.has_user_key"
+              type="button"
+              size="sm"
+              variant="outline"
+              class="text-red-700 hover:bg-red-50"
+              :disabled="savingAi"
+              @click="clearAiSettings"
+            >
+              <Trash2 class="size-3.5" />
+              {{ t('integrations.aiClear') }}
+            </Button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Streamable HTTP MCP Endpoint -->
+      <div class="library-card rounded-2xl p-4 sm:p-5">
+        <div class="flex items-center gap-2 mb-2">
+          <Terminal class="size-4 text-[#0f7643]" />
+          <h2 class="text-sm font-extrabold text-[#0f1e14]">
+            {{ t('integrations.endpointTitle') }}
+          </h2>
+        </div>
+        <p class="text-xs text-[#4a5c50] mb-3">{{ t('integrations.endpointHint') }}</p>
+        <div class="flex items-center gap-2">
+          <code
+            class="flex-1 truncate rounded-lg border border-emerald-500/15 bg-[#f4f8f5] px-3 py-2 text-xs font-semibold text-[#0f1e14]"
+            >{{ mcpEndpoint }}</code
+          >
+          <Button size="sm" variant="outline" @click="copyText('endpoint', mcpEndpoint)">
+            <Check v-if="copiedKey === 'endpoint'" class="size-3.5 text-[#0f7643]" />
+            <Copy v-else class="size-3.5" />
+            {{ copiedKey === 'endpoint' ? t('integrations.copied') : t('integrations.copy') }}
+          </Button>
         </div>
       </div>
 

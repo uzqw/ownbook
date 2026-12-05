@@ -6,16 +6,22 @@ import {
   ChevronLeft,
   ChevronRight,
   FileUp,
+  Languages,
   Library,
   LogOut,
   NotebookPen,
   Sparkles,
 } from '@lucide/vue'
 import { clearAuth, currentUser } from '@/services/pocketbase'
+import { setAppLocale } from '@/i18n'
 import Button from '@/components/ui/Button.vue'
 import { useI18n } from 'vue-i18n'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+function toggleLocale() {
+  setAppLocale(locale.value === 'en' ? 'zh' : 'en')
+}
 
 const router = useRouter()
 const route = useRoute()
@@ -108,6 +114,11 @@ watch(
             >{{ userName }}</strong
           >
         </div>
+        <Button variant="outline" class="w-full text-[#384c3d]" @click="toggleLocale"
+          ><Languages data-icon="inline-start" /><span class="sidebar-logout-label">{{
+            locale === 'en' ? '中文' : 'English'
+          }}</span></Button
+        >
         <Button
           variant="outline"
           class="sidebar-logout w-full text-red-700 hover:bg-red-50 hover:text-red-800"
@@ -126,6 +137,14 @@ watch(
     >
       <h1 class="text-base font-black text-[#0f1e14]">{{ t('app.name') }}</h1>
       <div class="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          class="px-2 h-8 text-xs font-bold text-[#384c3d]"
+          @click="toggleLocale"
+        >
+          {{ locale === 'en' ? '中文' : 'EN' }}
+        </Button>
         <span class="text-xs font-semibold text-[#4a5c50] truncate max-w-28" :title="userName">{{
           userName
         }}</span>

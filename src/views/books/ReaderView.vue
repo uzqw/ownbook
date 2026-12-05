@@ -54,7 +54,8 @@ const pageJump = ref('')
 const noteText = ref('')
 const activeSidePanel = ref<'index' | 'bookmarks' | 'notes' | 'grok' | null>(null)
 const aiStatus = ref<AiStatus | null>(null)
-const aiSessionKey = ref(window.sessionStorage.getItem('ownbook-xai-key') || '')
+const aiAccountKeyInput = ref('')
+const aiSavingKey = ref(false)
 const aiQuestion = ref('')
 const aiLoading = ref(false)
 const aiError = ref('')
@@ -568,13 +569,18 @@ async function loadAiStatus() {
   }
 }
 
-function onAiSessionKeyInput(event: Event) {
-  const value = (event.target as HTMLInputElement).value.trim()
-  aiSessionKey.value = value
-  if (value) {
-    window.sessionStorage.setItem('ownbook-xai-key', value)
-  } else {
-    window.sessionStorage.removeItem('ownbook-xai-key')
+async function saveAccountAiKey() {
+  const key = aiAccountKeyInput.value.trim()
+  if (!key || aiSavingKey.value) return
+  aiSavingKey.value = true
+  aiError.value = ''
+  try {
+    aiStatus.value = await aiApi.saveSettings({ api_key: key })
+    aiAccountKeyInput.value = ''
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : t('reader.grokFailed')
+  } finally {
+    aiSavingKey.value = false
   }
 }
 
@@ -600,7 +606,9 @@ async function askGrok(presetPrompt?: string) {
       question,
       selected_text: selected || undefined,
       history,
-      api_key: !aiStatus.value?.configured ? aiSessionKey.value || undefined : undefined,
+      api_key: !aiStatus.value?.configured
+        ? aiAccountKeyInput.value.trim() || undefined
+        : undefined,
     })
     aiMessages.value.push({
       role: 'assistant',
@@ -1222,17 +1230,41 @@ onBeforeUnmount(() => {
                 class="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900"
               >
                 <p class="mb-1.5">{{ t('reader.grokKeyNeeded') }}</p>
-                <input
-                  type="password"
-                  :value="aiSessionKey"
-                  :placeholder="t('reader.grokKeyPlaceholder')"
-                  class="h-8 w-full rounded-md border border-amber-300 bg-white px-2 text-xs text-[#142217]"
-                  @input="onAiSessionKeyInput"
-                />
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="aiAccountKeyInput"
+                    type="password"
+                    :placeholder="t('reader.grokKeyPlaceholder')"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-amber-300 bg-white px-2 text-xs text-[#142217]"
+                    @keyup.enter="saveAccountAiKey"
+                  />
+                  <Button
+                    size="sm"
+                    type="button"
+                    :disabled="aiSavingKey || !aiAccountKeyInput.trim()"
+                    @click="saveAccountAiKey"
+                  >
+                    {{ aiSavingKey ? t('reader.grokSavingKey') : t('reader.grokSaveKey') }}
+                  </Button>
+                </div>
               </div>
-              <p v-else-if="aiStatus?.configured" class="text-[11px] font-semibold text-[#0f7643]">
-                {{ t('reader.grokServerReady', { model: aiStatus.model }) }}
-              </p>
+              <div
+                v-else-if="aiStatus?.configured"
+                class="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#0f7643]"
+              >
+                <span>{{
+                  aiStatus.source === 'user'
+                    ? t('reader.grokUserReady', { model: aiStatus.model })
+                    : t('reader.grokServerReady', { model: aiStatus.model })
+                }}</span>
+                <button
+                  type="button"
+                  class="text-[#384c3d] hover:underline"
+                  @click="router.push('/integrations')"
+                >
+                  {{ t('reader.grokManageSettings') }}
+                </button>
+              </div>
 
               <div class="flex flex-wrap gap-1.5">
                 <Button

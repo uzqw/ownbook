@@ -30,8 +30,17 @@ export interface CreatedMcpToken extends McpTokenSummary {
 export interface AiStatus {
   provider: string
   configured: boolean
+  source: 'user' | 'server' | 'none'
+  has_user_key: boolean
+  key_preview: string
   model: string
   base_url: string
+  server_fallback_configured: boolean
+}
+
+export interface GuestLoginStatus {
+  enabled: boolean
+  email?: string
 }
 
 export interface AiChatMessage {
@@ -92,6 +101,20 @@ export const authApi = {
   async register(name: string, email: string, password: string) {
     await pb.collection('users').create({ name, email, password, passwordConfirm: password })
     return this.login(email, password)
+  },
+  async guestStatus(): Promise<GuestLoginStatus> {
+    const response = await fetch(`${pb.baseUrl}/api/auth/guest`)
+    if (!response.ok) return { enabled: false }
+    return response.json()
+  },
+  async loginAsGuest() {
+    const response = await fetch(`${pb.baseUrl}/api/auth/guest`, { method: 'POST' })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data?.token || !data?.record) {
+      throw new Error(data?.message || data?.error || `Guest login failed: ${response.status}`)
+    }
+    pb.authStore.save(data.token, data.record)
+    return data
   },
 }
 
@@ -324,6 +347,25 @@ export const mcpTokensApi = {
 export const aiApi = {
   status(): Promise<AiStatus> {
     return authedJsonFetch<AiStatus>('/api/ai/status')
+  },
+  getSettings(): Promise<AiStatus> {
+    return authedJsonFetch<AiStatus>('/api/ai/settings')
+  },
+  saveSettings(payload: {
+    api_key?: string
+    clear_key?: boolean
+    model?: string
+    base_url?: string
+  }): Promise<AiStatus> {
+    return authedJsonFetch<AiStatus>('/api/ai/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+  },
+  clearSettings(): Promise<void> {
+    return authedJsonFetch<void>('/api/ai/settings', {
+      method: 'DELETE',
+    })
   },
   chat(payload: {
     book_id: string

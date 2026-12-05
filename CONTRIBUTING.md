@@ -5,42 +5,36 @@ integrations, UI polish, and pull requests are all welcome.
 
 ## Development setup
 
-Prerequisites:
+Prerequisites (minimal native toolchain):
 
 - Go 1.25+
 - Node.js 22+ and npm
-- [Task](https://taskfile.dev/) (optional, wraps the standard `npm` and `go` commands)
 
 ```bash
 git clone https://github.com/uzqw/ownbook.git
 cd ownbook
-task setup
-task dev
+make setup
+make dev
 ```
 
-Or run the frontend and backend manually:
+Or run the native Go CLI directly without `make`:
 
 ```bash
-npm ci
-npm run dev
-# in another terminal:
-cd backend && go run ./cmd/ebook-pocketbase serve --http=127.0.0.1:8090 --dir=../.local/pb_data
+cd backend
+go run ./cmd/ownbook-ctl setup
+go run ./cmd/ownbook-ctl dev
 ```
 
 ## Verification before opening a PR
 
-Please make sure all local checks pass before submitting a pull request:
+Run the full check suite (formatting, ESLint, `vue-tsc`, Vitest, `go vet`, `go test`,
+builds, and Compose/manifest validation):
 
 ```bash
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run build
-cd backend && go vet ./... && go test ./...
+make check
+# or:
+cd backend && go run ./cmd/ownbook-ctl check
 ```
-
-Or run `task check` if you have Task installed.
 
 ## Pull request guidelines
 

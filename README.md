@@ -9,7 +9,7 @@
 
 **A self-hosted ebook reader built for AI — native xAI Grok integration + embedded MCP server.**
 
-> **Live Demo:** <https://ownbook.app> (Demo account: `demo@ownbook.app` / `demo1234` — preloaded with public-domain classics, or register your own account. Remote MCP endpoint: `https://ownbook.app/mcp`.)
+> **Live Demo:** <https://ownbook.app> — click **Continue as Guest (Try Demo)** to jump straight into preloaded public-domain classics, or register your own account. Remote MCP endpoint: `https://ownbook.app/mcp`.
 
 Upload PDF, EPUB, and MOBI books, read them in the browser across any device with synced
 progress and notes, ask **Grok** questions grounded in the page you are reading, and let
@@ -49,12 +49,15 @@ exposing the service publicly.
   Vue 3 frontend. No sidecars, no separate PostgreSQL/Redis.
 - **Built-in "Ask Grok" reading companion**: Summarize the current page, unpack tricky
   concepts with page citations (`[p.N]`), generate study questions, and save answers
-  straight to your reading notes — powered by xAI (`XAI_API_KEY` or browser-session BYOK).
+  straight to your reading notes — with **per-account xAI API keys** (isolated per user)
+  and optional server fallback.
 - **Native Remote MCP Server (`/mcp`)**: Stateless Streamable HTTP MCP embedded inside
   the same binary, secured with revocable long-lived personal tokens (`obk_...`) — ready
   out of the box for **xAI Grok Remote MCP**, Cursor, Claude Desktop, and custom agents.
-- **Real cross-device reading**: PDF/EPUB/MOBI parsing, reflow + original page modes,
-  dark/ink/coffee/OLED themes, illustration zoom, bookmarks, notes, and reading stats.
+- **Zero extra dev tooling**: Native Go CLI (`ownbook-ctl`) and native Go container
+  entrypoint (`ownbook-entrypoint`) — no `task`, no shell scripts, minimal dependencies.
+- **English-first with instant language switch**: Defaults to English (`EN / 中文` toggle
+  in the UI) plus optional one-click Guest login (`GUEST_LOGIN_ENABLED=true`).
 
 ⭐ If this is useful, a star helps others find it.
 
@@ -79,8 +82,9 @@ Open any book and click **Ask Grok** in the reader toolbar:
   free-form multi-turn Q&A with `[p.N]` page citations.
 - One-click **Save to notes** to turn any Grok explanation into a permanent page note.
 
-Configure on the server via environment variables (or paste a session-only key in the
-reader UI):
+Configure per-account in **AI & MCP** (recommended — each user saves their own private xAI
+API key, model, and base URL), or optionally set a server-level fallback via environment
+variables:
 
 ```bash
 XAI_API_KEY=xai-...
@@ -233,15 +237,24 @@ Planned milestones powered by the Grok & MCP ecosystem:
 
 ## Development
 
-Requirements: Go 1.25+, Node.js 22+, and optionally [Task](https://taskfile.dev/).
+Requirements: **Go 1.25+** and **Node.js 22+** only (no `task` runner or extra script tooling).
+All developer and ops commands are implemented natively in Go under `backend/cmd/ownbook-ctl`
+and exposed via `Makefile`:
 
 ```bash
-task setup       # install locked frontend and Go dependencies
-task dev         # run the Vite frontend and Go PocketBase backend
-task check       # format, lint, typecheck, unit tests, build, and config validation
+make setup       # install locked frontend and Go dependencies
+make dev         # run the Vite frontend and Go PocketBase backend
+make check       # format, lint, typecheck, unit tests, build, and config validation
 ```
 
-Default accounts created on first startup:
+Or invoke the native Go CLI directly without `make`:
+
+```bash
+cd backend && go run ./cmd/ownbook-ctl check
+```
+
+Default accounts created on first startup (and optional one-click Guest login controlled by
+`GUEST_LOGIN_ENABLED=true`):
 
 ```text
 User:  demo@e.co  / demo1234
@@ -251,12 +264,13 @@ Admin: admin@e.co / admin123
 ## Repository layout
 
 ```text
-src/                         Vue 3 + TypeScript + Tailwind frontend
-backend/cmd/ebook-pocketbase Go PocketBase server, parsers, Ask Grok API, and MCP server
-examples/grok-mcp/           Runnable Python & Node.js xAI Grok Remote MCP examples
-scripts/                     Bootstrap, doctor, and container helper scripts
-fonts/                       Bundled CJK fallback font for consistent EPUB rendering
-docs/                        Screenshots and platform deployment notes
+src/                              Vue 3 + TypeScript + Tailwind frontend (English default)
+backend/cmd/ebook-pocketbase      Go PocketBase server, parsers, Ask Grok API, and MCP server
+backend/cmd/ownbook-ctl           Native Go developer, test, config-validation, and deploy CLI
+backend/cmd/ownbook-entrypoint    Native static Go container entrypoint (no shell scripts)
+examples/grok-mcp/                Runnable Python & Node.js xAI Grok Remote MCP examples
+fonts/                            Bundled CJK fallback font for consistent EPUB rendering
+docs/                             Screenshots and platform deployment notes
 ```
 
 ## Contributing & Security
