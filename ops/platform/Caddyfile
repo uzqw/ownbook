@@ -7,5 +7,5 @@ https://${PLATFORM_HOST}:18094 {
 		Alt-Svc clear
 	}
 
-	reverse_proxy ebook-reader-uzqw:18093
+	reverse_proxy ownbook:18093
 }

@@ -8,4 +8,4 @@ deploy:
 	chmod 0750 "$$data_path" "$$builder_cache_path"; \
 	chmod 1777 "$$data_path/tmp"; \
 	DOCKER_PB_DATA_PATH="$$data_path" DOCKER_BUILDER_CACHE_PATH="$$builder_cache_path" \
-	docker compose -p ebook-reader-uzqw -f compose.yaml -f compose.build.yaml up -d --build
+	docker compose -p ownbook -f compose.yaml -f compose.build.yaml up -d --build

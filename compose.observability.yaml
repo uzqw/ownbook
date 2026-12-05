@@ -1,5 +1,7 @@
 services:
   ownbook:
+    # Platform Caddy reverse-proxies host 18094 to this service over cicd-observability.
+    ports: !reset []
     labels:
       uzqw.observe: 'true'
       uzqw.app: ownbook

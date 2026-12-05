@@ -2,10 +2,8 @@ services:
   ownbook:
     image: ${DOCKER_IMAGE:-ownbook:local}
     user: '${APP_UID:-${HOST_UID:-1000}}:${APP_GID:-${HOST_GID:-1000}}'
-    # Host publishing stays off: the platform Caddy route on host 18094 owns
-    # that port and reverse-proxies to this service over cicd-observability.
-    # ports:
-    #   - '${DOCKER_HOST_PORT:-18094}:18093'
+    ports:
+      - '${DOCKER_HOST_PORT:-18094}:18093'
     volumes:
       - ${DOCKER_PB_DATA_PATH:-${XDG_DATA_HOME:-${HOME}/.local/share}/uzqw/apps/ebook-reader/pb_data}:/app/pb_data
       - ${DOCKER_BUILDER_CACHE_PATH:-${XDG_DATA_HOME:-${HOME}/.local/share}/uzqw/apps/ownbook/docker-build-cache}:/pi-build-cache
@@ -22,6 +20,9 @@ services:
       APP_USER_EMAIL: ${APP_USER_EMAIL:-demo@e.co}
       APP_USER_PASSWORD: ${APP_USER_PASSWORD:-demo1234}
       EPUB_RENDER_FONT: /app/fonts/DroidSansFallback.ttf
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      XAI_API_BASE: ${XAI_API_BASE:-https://api.x.ai/v1}
+      XAI_MODEL: ${XAI_MODEL:-grok-3-mini}
     healthcheck:
       test: ['CMD-SHELL', 'curl -fsS http://127.0.0.1:18093/api/health >/dev/null']
       interval: 30s

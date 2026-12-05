@@ -2,10 +2,10 @@ apiVersion: platform.uzqw/v1
 kind: Application
 
 metadata:
-  id: ebook-reader
-  displayName: Ebook Reader
+  id: ownbook
+  displayName: ownbook
   owners:
-    - ebook-reader
+    - ownbook
 
 deployment:
   type: docker-compose
@@ -14,7 +14,7 @@ deployment:
     - compose.yaml
     - compose.build.yaml
     - compose.observability.yaml
-  workflow: .gitea/workflows/ci.yml
+  workflow: .github/workflows/ci.yml
 
 network:
   name: cicd-observability
@@ -22,8 +22,8 @@ network:
 
 services:
   - id: web
-    composeService: ebook-reader-uzqw
-    dnsName: ebook-reader-uzqw
+    composeService: ownbook
+    dnsName: ownbook
     port: 18093
     protocol: http
 
@@ -62,7 +62,7 @@ logs:
     - web
   labels:
     uzqw.observe: 'true'
-    uzqw.app: ebook-reader
+    uzqw.app: ownbook
 
 data:
   - id: pocketbase

@@ -1,8 +1,8 @@
 #!/usr/bin/env sh
 set -eu
 
-project=ebook-reader-uzqw
-service=ebook-reader-uzqw
+project=ownbook
+service=ownbook
 
 data_path=$(./scripts/resolve-data-path.sh)
 app_data_dir=$(dirname -- "$data_path")

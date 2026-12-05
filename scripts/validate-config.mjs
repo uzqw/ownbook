@@ -30,7 +30,7 @@ const manifest = manifestDocument.toJS()
 
 equal(manifest.apiVersion, 'platform.uzqw/v1', 'apiVersion')
 equal(manifest.kind, 'Application', 'kind')
-equal(manifest.metadata?.id, 'ebook-reader', 'metadata.id')
+equal(manifest.metadata?.id, 'ownbook', 'metadata.id')
 equal(manifest.deployment?.type, 'docker-compose', 'deployment.type')
 equal(manifest.deployment?.managedBy, 'application', 'deployment.managedBy')
 assert(
@@ -38,7 +38,7 @@ assert(
     JSON.stringify(['compose.yaml', 'compose.build.yaml', 'compose.observability.yaml']),
   'deployment.composeFiles must preserve the validated merge order',
 )
-equal(manifest.deployment?.workflow, '.gitea/workflows/ci.yml', 'deployment.workflow')
+equal(manifest.deployment?.workflow, '.github/workflows/ci.yml', 'deployment.workflow')
 const workflowDocument = parseDocument(
   readFileSync(path.join(repoRoot, manifest.deployment.workflow), 'utf8'),
   { uniqueKeys: true },
@@ -49,8 +49,8 @@ equal(manifest.network?.external, true, 'network.external')
 
 const web = manifest.services?.find((service) => service.id === 'web')
 assert(web, 'services.web is required')
-equal(web.composeService, 'ebook-reader-uzqw', 'services.web.composeService')
-equal(web.dnsName, 'ebook-reader-uzqw', 'services.web.dnsName')
+equal(web.composeService, 'ownbook', 'services.web.composeService')
+equal(web.dnsName, 'ownbook', 'services.web.dnsName')
 equal(web.port, 18093, 'services.web.port')
 equal(web.protocol, 'http', 'services.web.protocol')
 
@@ -69,7 +69,7 @@ const metric = manifest.metrics?.find((item) => item.id === 'application')
 assert(metric, 'metrics.application is required')
 equal(metric.service, 'web', 'metrics.application.service')
 equal(metric.path, '/metrics', 'metrics.application.path')
-equal(manifest.logs?.labels?.['uzqw.app'], 'ebook-reader', 'logs.labels.uzqw.app')
+equal(manifest.logs?.labels?.['uzqw.app'], 'ownbook', 'logs.labels.uzqw.app')
 
 const data = manifest.data?.find((item) => item.id === 'pocketbase')
 assert(data, 'data.pocketbase is required')
@@ -80,7 +80,7 @@ equal(data.backup?.strategy, 'application-consistent', 'data.pocketbase.backup.s
 const caddyPath = path.join(repoRoot, manifest.caddy.source)
 const caddySource = readFileSync(caddyPath, 'utf8')
 assert(caddySource.includes('https://${PLATFORM_HOST}:18094'), 'Caddy listener claim mismatch')
-assert(caddySource.includes('reverse_proxy ebook-reader-uzqw:18093'), 'Caddy upstream mismatch')
+assert(caddySource.includes('reverse_proxy ownbook:18093'), 'Caddy upstream mismatch')
 assert(!caddySource.includes('cicd-uzqw'), 'Caddy source references the cicd repository')
 assert(!/\b10(?:\.\d{1,3}){3}\b/.test(caddySource), 'Caddy source contains a fixed host IP')
 
@@ -128,8 +128,8 @@ const compose = spawnSync(
 )
 assert(compose.status === 0, `Compose config failed: ${compose.stderr.trim()}`)
 const composeConfig = JSON.parse(compose.stdout)
-const composeService = composeConfig.services?.['ebook-reader-uzqw']
-assert(composeService, 'Compose service ebook-reader-uzqw is required')
+const composeService = composeConfig.services?.['ownbook']
+assert(composeService, 'Compose service ownbook is required')
 assert(!composeService.container_name, 'Compose must not set container_name')
 assert(
   Object.hasOwn(composeService.networks ?? {}, 'cicd-observability'),
@@ -137,7 +137,7 @@ assert(
 )
 equal(composeConfig.networks?.['cicd-observability']?.external, true, 'Compose network.external')
 equal(composeService.labels?.['uzqw.observe'], 'true', 'Compose labels.uzqw.observe')
-equal(composeService.labels?.['uzqw.app'], 'ebook-reader', 'Compose labels.uzqw.app')
+equal(composeService.labels?.['uzqw.app'], 'ownbook', 'Compose labels.uzqw.app')
 
 const dataMount = composeService.volumes?.find((volume) => volume.target === '/app/pb_data')
 assert(dataMount, 'Compose PocketBase data mount is required')

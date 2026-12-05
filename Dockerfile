@@ -1,17 +1,21 @@
 ARG NODE_IMAGE=node:22-alpine3.21
 ARG GOLANG_IMAGE=golang:1.25-trixie
 ARG RUNTIME_IMAGE=debian:12-slim
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+ARG GOPROXY=https://proxy.golang.org,direct
 
 # Shared builder inputs and static assets. This stage usually stays cached for
 # frontend-only or backend-only changes, so the runtime can reuse its layers.
 FROM ${RUNTIME_IMAGE} AS assets
-RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
-      sed -i 's/deb.debian.org/mirrors.ustc.edu.cn/g' /etc/apt/sources.list.d/debian.sources; \
+ARG APT_MIRROR
+RUN if [ -n "$APT_MIRROR" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list.d/debian.sources; \
     fi
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
   && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
-RUN --mount=type=cache,id=ebook-reader-apt-cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,id=ebook-reader-apt-lists,target=/var/lib/apt/lists,sharing=locked \
+RUN --mount=type=cache,id=ownbook-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=ownbook-apt-lists,target=/var/lib/apt/lists,sharing=locked \
     apt-get update \
     && apt-get install -y --no-install-recommends \
        ca-certificates \
@@ -29,27 +33,33 @@ RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
 
 # 1. Build frontend
 FROM ${NODE_IMAGE} AS frontend-builder
+ARG NPM_REGISTRY
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
-    npm config set registry https://registry.npmmirror.com && npm ci
+    if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm ci
 COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts postcss.config.js tailwind.config.js ./
 COPY src ./src
 RUN npm run build
 
 # 2. Build Go backend
 FROM ${GOLANG_IMAGE} AS backend-builder
+ARG APT_MIRROR
+ARG GOPROXY
 ENV DEBIAN_FRONTEND=noninteractive
+RUN if [ -n "$APT_MIRROR" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s/deb.debian.org/${APT_MIRROR}/g" /etc/apt/sources.list.d/debian.sources; \
+    fi
 RUN rm -f /etc/apt/apt.conf.d/docker-clean \
   && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache
-RUN --mount=type=cache,id=ebook-reader-backend-apt-cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,id=ebook-reader-backend-apt-lists,target=/var/lib/apt/lists,sharing=locked \
+RUN --mount=type=cache,id=ownbook-backend-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=ownbook-backend-apt-lists,target=/var/lib/apt/lists,sharing=locked \
     apt-get update \
     && apt-get install -y --no-install-recommends \
        ca-certificates \
        build-essential \
     && rm -rf /var/lib/apt/lists/*
-ENV GOPROXY=https://goproxy.cn,direct
+ENV GOPROXY=${GOPROXY}
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \

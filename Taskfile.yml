@@ -175,12 +175,12 @@ tasks:
         fi
         DOCKER_PB_DATA_PATH="$data_path" \
           DOCKER_BUILDER_CACHE_PATH="$builder_cache_path" \
-          docker compose -p ebook-reader-uzqw \
+          docker compose -p ownbook \
           -f compose.yaml -f compose.build.yaml \
           -f compose.observability.yaml config --quiet
         DOCKER_PB_DATA_PATH="$data_path" \
           DOCKER_BUILDER_CACHE_PATH="$builder_cache_path" \
-          docker compose -p ebook-reader-uzqw \
+          docker compose -p ownbook \
           -f compose.yaml -f compose.build.yaml \
           -f compose.observability.yaml up -d --build --force-recreate
 
@@ -192,7 +192,7 @@ tasks:
         builder_cache_path="${DOCKER_BUILDER_CACHE_PATH:-./.local/docker-build-cache}"
         DOCKER_PB_DATA_PATH="$data_path" \
           DOCKER_BUILDER_CACHE_PATH="$builder_cache_path" \
-          docker compose -p ebook-reader-uzqw \
+          docker compose -p ownbook \
           -f compose.yaml -f compose.build.yaml \
           -f compose.observability.yaml down
 
@@ -206,7 +206,7 @@ tasks:
         [ "${FOLLOW:-0}" != 1 ] || follow_arg=--follow
         DOCKER_PB_DATA_PATH="$data_path" \
           DOCKER_BUILDER_CACHE_PATH="$builder_cache_path" \
-          docker compose -p ebook-reader-uzqw \
+          docker compose -p ownbook \
           -f compose.yaml -f compose.build.yaml \
           -f compose.observability.yaml logs \
           --tail "${TAIL:-100}" $follow_arg

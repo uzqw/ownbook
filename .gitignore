@@ -28,6 +28,9 @@ backend/ebook-pocketbase
 arch-reference
 
 .agents/
+.claude/
+.codegraph/
+.cache/
 AGENT.md
 omx_wiki/
 .pi-web/
