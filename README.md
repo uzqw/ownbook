@@ -1,12 +1,15 @@
 # ownbook
 
 [![CI](https://github.com/uzqw/ownbook/actions/workflows/ci.yml/badge.svg)](https://github.com/uzqw/ownbook/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/demo-ownbook.app-0f7643?logo=vercel&logoColor=white)](https://ownbook.app)
 [![Docker Multi-Arch](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/uzqw/ownbook)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-0f7643)](https://modelcontextprotocol.io)
 [![xAI Grok Ready](https://img.shields.io/badge/xAI-Grok%20Remote%20MCP%20%2B%20Ask%20Grok-111111)](https://docs.x.ai)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 
 **A self-hosted ebook reader built for AI — native xAI Grok integration + embedded MCP server.**
+
+> **Live Demo:** <https://ownbook.app> (Demo account: `demo@ownbook.app` / `demo1234` — preloaded with public-domain classics, or register your own account. Remote MCP endpoint: `https://ownbook.app/mcp`.)
 
 Upload PDF, EPUB, and MOBI books, read them in the browser across any device with synced
 progress and notes, ask **Grok** questions grounded in the page you are reading, and let
