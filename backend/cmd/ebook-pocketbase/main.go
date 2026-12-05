@@ -1863,6 +1863,9 @@ func registerHooks(app core.App, svc *pdfService) {
 		if err := e.Next(); err != nil {
 			return err
 		}
+		if svc == nil || e.Record.GetString("parse_status") == "completed" {
+			return nil
+		}
 		go parseBook(app, svc, e.Record.Id)
 		return nil
 	})

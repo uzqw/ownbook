@@ -59,16 +59,16 @@ while [ ! -e "$probe" ]; do
   probe=$parent
 done
 
-[ -d "$probe" ] && [ -w "$probe" ] || {
+if ! { [ -d "$probe" ] && [ -w "$probe" ]; }; then
   printf 'DEPENDENCY_MISSING writable-data-parent=%s\n' "$probe" >&2
   exit 3
-}
+fi
 
 if [ -e "$data_path" ]; then
-  [ -d "$data_path" ] && [ -w "$data_path" ] || {
+  if ! { [ -d "$data_path" ] && [ -w "$data_path" ]; }; then
     printf 'DEPENDENCY_MISSING writable-data-path=%s\n' "$data_path" >&2
     exit 3
-  }
+  fi
 fi
 
 printf 'OK network=cicd-observability data=%s\n' "$data_path"
