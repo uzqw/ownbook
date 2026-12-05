@@ -324,3 +324,228 @@ func TestAskGrokChatEndpoint(t *testing.T) {
 		t.Errorf("system prompt missing book context: %s", capturedPrompt)
 	}
 }
+
+func TestPerUserXAISettingsIsolation(t *testing.T) {
+	withStaticDir(t)
+	app := newSchemaTestApp(t)
+
+	// Ensure server fallback key is empty so only per-user keys work
+	t.Setenv("XAI_API_KEY", "")
+
+	userA, err := app.FindAuthRecordByEmail("users", "demo@e.co")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenA, err := userA.NewAuthToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	usersColl, err := app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userB := core.NewRecord(usersColl)
+	userB.Set("email", "bob@e.co")
+	userB.Set("name", "Bob")
+	userB.SetPassword("bob123456")
+	if err := app.SaveNoValidate(userB); err != nil {
+		t.Fatal(err)
+	}
+	tokenB, err := userB.NewAuthToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	books, err := app.FindCollectionByNameOrId("books")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bookA := core.NewRecord(books)
+	bookA.Set("user", userA.Id)
+	bookA.Set("title", "Book A")
+	bookA.Set("parse_status", "completed")
+	bookA.Set("page_count", 1)
+	if err := app.SaveNoValidate(bookA); err != nil {
+		t.Fatal(err)
+	}
+	bookB := core.NewRecord(books)
+	bookB.Set("user", userB.Id)
+	bookB.Set("title", "Book B")
+	bookB.Set("parse_status", "completed")
+	bookB.Set("page_count", 1)
+	if err := app.SaveNoValidate(bookB); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenAuth, seenModel string
+	mockXAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		var payload struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		seenModel = payload.Model
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"grok-4","choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer mockXAI.Close()
+
+	baseURL := startTestServer(t, app)
+
+	// User A saves personal xAI key + custom model + base URL
+	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/ai/settings",
+		strings.NewReader(`{"api_key":"xai-secret-user-a-9999","model":"grok-4","base_url":"`+mockXAI.URL+`"}`))
+	putReq.Header.Set("Authorization", "Bearer "+tokenA)
+	putReq.Header.Set("Content-Type", "application/json")
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/ai/settings = %d, want 200", putResp.StatusCode)
+	}
+	var settingsA struct {
+		Configured bool   `json:"configured"`
+		Source     string `json:"source"`
+		HasUserKey bool   `json:"has_user_key"`
+		KeyPreview string `json:"key_preview"`
+		Model      string `json:"model"`
+	}
+	if err := json.NewDecoder(putResp.Body).Decode(&settingsA); err != nil {
+		t.Fatal(err)
+	}
+	if !settingsA.Configured || settingsA.Source != "user" || !settingsA.HasUserKey || settingsA.Model != "grok-4" {
+		t.Fatalf("unexpected settingsA: %+v", settingsA)
+	}
+	if strings.Contains(settingsA.KeyPreview, "secret-user-a") {
+		t.Fatalf("key_preview must be masked, got %q", settingsA.KeyPreview)
+	}
+
+	// User B must NOT see or use User A's key
+	getBReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/ai/settings", nil)
+	getBReq.Header.Set("Authorization", "Bearer "+tokenB)
+	getBResp, err := http.DefaultClient.Do(getBReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer getBResp.Body.Close()
+	var settingsB struct {
+		Configured bool   `json:"configured"`
+		HasUserKey bool   `json:"has_user_key"`
+		Source     string `json:"source"`
+	}
+	if err := json.NewDecoder(getBResp.Body).Decode(&settingsB); err != nil {
+		t.Fatal(err)
+	}
+	if settingsB.Configured || settingsB.HasUserKey || settingsB.Source != "none" {
+		t.Fatalf("user B leaked user A settings: %+v", settingsB)
+	}
+
+	// User A chat uses User A's saved key and model
+	chatBody, _ := json.Marshal(aiChatRequest{BookID: bookA.Id, PageNumber: 1, Question: "Hi"})
+	chatAReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/ai/chat", bytes.NewReader(chatBody))
+	chatAReq.Header.Set("Authorization", "Bearer "+tokenA)
+	chatAReq.Header.Set("Content-Type", "application/json")
+	chatAResp, err := http.DefaultClient.Do(chatAReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = chatAResp.Body.Close()
+	if chatAResp.StatusCode != http.StatusOK || seenAuth != "Bearer xai-secret-user-a-9999" || seenModel != "grok-4" {
+		t.Fatalf("user A chat mismatch: status=%d auth=%q model=%q", chatAResp.StatusCode, seenAuth, seenModel)
+	}
+
+	// User B chat fails with 400 missing_api_key
+	chatBodyB, _ := json.Marshal(aiChatRequest{BookID: bookB.Id, PageNumber: 1, Question: "Hi"})
+	chatBReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/ai/chat", bytes.NewReader(chatBodyB))
+	chatBReq.Header.Set("Authorization", "Bearer "+tokenB)
+	chatBReq.Header.Set("Content-Type", "application/json")
+	chatBResp, err := http.DefaultClient.Do(chatBReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = chatBResp.Body.Close()
+	if chatBResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("user B chat without key = %d, want 400", chatBResp.StatusCode)
+	}
+
+	// User A clears settings
+	delReq, _ := http.NewRequest(http.MethodDelete, baseURL+"/api/ai/settings", nil)
+	delReq.Header.Set("Authorization", "Bearer "+tokenA)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = delResp.Body.Close()
+	if delResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /api/ai/settings = %d, want 204", delResp.StatusCode)
+	}
+}
+
+func TestGuestLoginEndpoint(t *testing.T) {
+	withStaticDir(t)
+	app := newSchemaTestApp(t)
+	baseURL := startTestServer(t, app)
+
+	// Enabled by default
+	resp, err := http.Get(baseURL + "/api/auth/guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Enabled bool   `json:"enabled"`
+		Email   string `json:"email"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if !status.Enabled || status.Email != "demo@e.co" {
+		t.Fatalf("GET /api/auth/guest = %+v", status)
+	}
+
+	// POST issues a valid PocketBase auth token
+	postResp, err := http.Post(baseURL+"/api/auth/guest", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if postResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/auth/guest = %d, want 200", postResp.StatusCode)
+	}
+	var authOut struct {
+		Token  string         `json:"token"`
+		Record map[string]any `json:"record"`
+	}
+	if err := json.NewDecoder(postResp.Body).Decode(&authOut); err != nil {
+		t.Fatal(err)
+	}
+	_ = postResp.Body.Close()
+	if authOut.Token == "" || authOut.Record["email"] != "demo@e.co" {
+		t.Fatalf("unexpected guest login payload: %+v", authOut)
+	}
+
+	// Token works on authenticated endpoint
+	aiReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/ai/status", nil)
+	aiReq.Header.Set("Authorization", "Bearer "+authOut.Token)
+	aiResp, err := http.DefaultClient.Do(aiReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = aiResp.Body.Close()
+	if aiResp.StatusCode != http.StatusOK {
+		t.Fatalf("guest token GET /api/ai/status = %d, want 200", aiResp.StatusCode)
+	}
+
+	// Disabled when GUEST_LOGIN_ENABLED=false
+	t.Setenv("GUEST_LOGIN_ENABLED", "false")
+	disResp, err := http.Post(baseURL+"/api/auth/guest", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = disResp.Body.Close()
+	if disResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("disabled POST /api/auth/guest = %d, want 403", disResp.StatusCode)
+	}
+}

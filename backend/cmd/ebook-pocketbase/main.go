@@ -1762,6 +1762,7 @@ func registerRoutes(app core.App, svc *pdfService) {
 		registerMCP(app, e)
 		registerTokenRoutes(app, e)
 		registerAIRoutes(app, e)
+		registerGuestRoutes(app, e)
 
 		e.Router.GET("/api/books/{id}/pages/{page}/image", func(re *core.RequestEvent) error {
 			book, pageNumber, err := authorizedBookPage(app, re)

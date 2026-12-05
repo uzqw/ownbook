@@ -46,11 +46,79 @@ type aiChatResponse struct {
 	Chapter      string `json:"chapter,omitempty"`
 }
 
-func xaiConfig() (apiKey, baseURL, model string) {
+type resolvedAIConfig struct {
+	apiKey                   string
+	baseURL                  string
+	model                    string
+	source                   string
+	hasUserKey               bool
+	keyPreview               string
+	serverFallbackConfigured bool
+}
+
+func xaiServerConfig() (apiKey, baseURL, model string) {
 	apiKey = strings.TrimSpace(envOr("XAI_API_KEY", ""))
 	baseURL = strings.TrimRight(strings.TrimSpace(envOr("XAI_API_BASE", defaultXAIBaseURL)), "/")
 	model = strings.TrimSpace(envOr("XAI_MODEL", defaultXAIModel))
 	return apiKey, baseURL, model
+}
+
+func maskAPIKey(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if len(raw) <= 8 {
+		return raw[:2] + "••••"
+	}
+	return raw[:6] + "••••" + raw[len(raw)-4:]
+}
+
+func resolveUserAIConfig(app core.App, userID string) resolvedAIConfig {
+	serverKey, serverBase, serverModel := xaiServerConfig()
+	cfg := resolvedAIConfig{
+		apiKey:                   serverKey,
+		baseURL:                  serverBase,
+		model:                    serverModel,
+		source:                   "none",
+		serverFallbackConfigured: serverKey != "",
+	}
+	if serverKey != "" {
+		cfg.source = "server"
+	}
+
+	rec, err := app.FindFirstRecordByFilter("user_ai_settings", "user = {:user}",
+		dbx.Params{"user": userID})
+	if err != nil || rec == nil {
+		return cfg
+	}
+
+	if userKey := strings.TrimSpace(rec.GetString("xai_api_key")); userKey != "" {
+		cfg.apiKey = userKey
+		cfg.hasUserKey = true
+		cfg.keyPreview = maskAPIKey(userKey)
+		cfg.source = "user"
+	}
+	if userModel := strings.TrimSpace(rec.GetString("xai_model")); userModel != "" {
+		cfg.model = userModel
+	}
+	if userBase := strings.TrimRight(strings.TrimSpace(rec.GetString("xai_api_base")), "/"); userBase != "" {
+		cfg.baseURL = userBase
+	}
+	return cfg
+}
+
+func aiStatusPayload(cfg resolvedAIConfig) map[string]any {
+	return map[string]any{
+		"provider":                   "xai",
+		"configured":                 cfg.apiKey != "",
+		"source":                     cfg.source,
+		"has_user_key":               cfg.hasUserKey,
+		"key_preview":                cfg.keyPreview,
+		"model":                      cfg.model,
+		"base_url":                   cfg.baseURL,
+		"server_fallback_configured": cfg.serverFallbackConfigured,
+	}
 }
 
 func currentChapterTitle(book *core.Record, pageNumber int) string {
@@ -177,17 +245,86 @@ func callXAIChatCompletion(ctx context.Context, baseURL, apiKey, model string, m
 }
 
 func registerAIRoutes(app core.App, e *core.ServeEvent) {
-	e.Router.GET("/api/ai/status", func(re *core.RequestEvent) error {
-		if _, err := requireUserSession(app, re); err != nil {
+	statusHandler := func(re *core.RequestEvent) error {
+		user, err := requireUserSession(app, re)
+		if err != nil {
 			return err
 		}
-		apiKey, baseURL, model := xaiConfig()
-		return re.JSON(http.StatusOK, map[string]any{
-			"provider":   "xai",
-			"configured": apiKey != "",
-			"model":      model,
-			"base_url":   baseURL,
-		})
+		return re.JSON(http.StatusOK, aiStatusPayload(resolveUserAIConfig(app, user.Id)))
+	}
+
+	e.Router.GET("/api/ai/status", statusHandler)
+	e.Router.GET("/api/ai/settings", statusHandler)
+
+	e.Router.PUT("/api/ai/settings", func(re *core.RequestEvent) error {
+		user, err := requireUserSession(app, re)
+		if err != nil {
+			return err
+		}
+		var payload struct {
+			APIKey   string `json:"api_key"`
+			ClearKey bool   `json:"clear_key"`
+			Model    string `json:"model"`
+			BaseURL  string `json:"base_url"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(re.Response, re.Request.Body, 8192)).Decode(&payload); err != nil {
+			return re.BadRequestError("invalid JSON request body", nil)
+		}
+
+		rec, err := app.FindFirstRecordByFilter("user_ai_settings", "user = {:user}",
+			dbx.Params{"user": user.Id})
+		if err != nil {
+			collection, cErr := app.FindCollectionByNameOrId("user_ai_settings")
+			if cErr != nil {
+				return re.InternalServerError(cErr.Error(), nil)
+			}
+			rec = core.NewRecord(collection)
+			rec.Set("user", user.Id)
+		}
+
+		if payload.ClearKey {
+			rec.Set("xai_api_key", "")
+		} else if trimmedKey := strings.TrimSpace(payload.APIKey); trimmedKey != "" {
+			if len(trimmedKey) > 512 {
+				return re.BadRequestError("api_key is too long", nil)
+			}
+			rec.Set("xai_api_key", trimmedKey)
+		}
+		if model := strings.TrimSpace(payload.Model); model != "" {
+			if len(model) > 120 {
+				return re.BadRequestError("model is too long", nil)
+			}
+			rec.Set("xai_model", model)
+		}
+		if base := strings.TrimRight(strings.TrimSpace(payload.BaseURL), "/"); base != "" {
+			if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+				return re.BadRequestError("base_url must start with http:// or https://", nil)
+			}
+			if len(base) > 255 {
+				return re.BadRequestError("base_url is too long", nil)
+			}
+			rec.Set("xai_api_base", base)
+		}
+
+		if err := app.Save(rec); err != nil {
+			return re.InternalServerError(err.Error(), nil)
+		}
+		return re.JSON(http.StatusOK, aiStatusPayload(resolveUserAIConfig(app, user.Id)))
+	})
+
+	e.Router.DELETE("/api/ai/settings", func(re *core.RequestEvent) error {
+		user, err := requireUserSession(app, re)
+		if err != nil {
+			return err
+		}
+		rec, err := app.FindFirstRecordByFilter("user_ai_settings", "user = {:user}",
+			dbx.Params{"user": user.Id})
+		if err == nil && rec != nil {
+			if err := app.Delete(rec); err != nil {
+				return re.InternalServerError(err.Error(), nil)
+			}
+		}
+		return re.NoContent(http.StatusNoContent)
 	})
 
 	e.Router.POST("/api/ai/chat", func(re *core.RequestEvent) error {
@@ -211,21 +348,21 @@ func registerAIRoutes(app core.App, e *core.ServeEvent) {
 			return re.NotFoundError("book not found", nil)
 		}
 
-		serverKey, baseURL, defaultModel := xaiConfig()
-		apiKey := serverKey
-		if apiKey == "" {
+		cfg := resolveUserAIConfig(app, user.Id)
+		apiKey := cfg.apiKey
+		if !cfg.hasUserKey && strings.TrimSpace(req.APIKey) != "" {
 			apiKey = strings.TrimSpace(req.APIKey)
 		}
 		if apiKey == "" {
 			return re.JSON(http.StatusBadRequest, map[string]any{
 				"code":  "missing_api_key",
-				"error": "XAI_API_KEY is not configured on the server; configure XAI_API_KEY or supply a session API key in the Ask Grok panel.",
+				"error": "No xAI API key is configured for your account. Save your personal xAI API key in AI & MCP settings or enter it in the Ask Grok panel.",
 			})
 		}
 
 		model := strings.TrimSpace(req.Model)
 		if model == "" {
-			model = defaultModel
+			model = cfg.model
 		}
 
 		pageNumber := req.PageNumber
@@ -278,7 +415,7 @@ func registerAIRoutes(app core.App, e *core.ServeEvent) {
 		}
 		messages = append(messages, aiChatMessage{Role: "user", Content: req.Question})
 
-		answer, usedModel, err := callXAIChatCompletion(re.Request.Context(), baseURL, apiKey, model, messages)
+		answer, usedModel, err := callXAIChatCompletion(re.Request.Context(), cfg.baseURL, apiKey, model, messages)
 		if err != nil {
 			return re.JSON(http.StatusBadGateway, map[string]any{
 				"error": err.Error(),

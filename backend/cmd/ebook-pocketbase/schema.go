@@ -162,6 +162,20 @@ func ensureSchema(app core.App) error {
 			timestamps(collection)
 			return collection
 		}},
+		{"user_ai_settings", func() *core.Collection {
+			// Kept private (nil API rules) so per-user xAI API keys are never
+			// exposed via PocketBase's default REST endpoints; managed exclusively
+			// through /api/ai/settings.
+			collection := core.NewBaseCollection("user_ai_settings")
+			collection.Fields.Add(
+				relationField("user", users.Id),
+				textField("xai_api_key", false, 512),
+				textField("xai_model", false, 120),
+				textField("xai_api_base", false, 255),
+			)
+			timestamps(collection)
+			return collection
+		}},
 	}
 	for _, definition := range definitions {
 		if _, err := findOrCreateCollection(app, definition.name, definition.create); err != nil {

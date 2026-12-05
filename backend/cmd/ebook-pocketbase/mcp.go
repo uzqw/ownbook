@@ -566,7 +566,7 @@ func mcpGetReadingProgress(app core.App) server.ToolHandlerFunc {
 }
 
 func registerMCP(app core.App, e *core.ServeEvent) {
-	srv := server.NewMCPServer("ownbook", "0.2.0", server.WithToolCapabilities(true))
+	srv := server.NewMCPServer("ownbook", "0.3.0", server.WithToolCapabilities(true))
 
 	srv.AddTool(mcp.NewTool("list_books",
 		mcp.WithDescription("List all books owned by the authenticated user (id, title, author, page_count, current_page, parse_status)."),
