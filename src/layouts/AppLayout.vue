@@ -9,6 +9,7 @@ import {
   Library,
   LogOut,
   NotebookPen,
+  Sparkles,
 } from '@lucide/vue'
 import { clearAuth, currentUser } from '@/services/pocketbase'
 import Button from '@/components/ui/Button.vue'
@@ -84,6 +85,11 @@ watch(
           <RouterLink to="/summary" class="nav-link" :title="t('nav.summary')"
             ><ChartNoAxesCombined class="nav-link__icon" /><span class="nav-link__label">{{
               t('nav.summary')
+            }}</span></RouterLink
+          >
+          <RouterLink to="/integrations" class="nav-link" :title="t('nav.integrations')"
+            ><Sparkles class="nav-link__icon" /><span class="nav-link__label">{{
+              t('nav.integrations')
             }}</span></RouterLink
           >
         </nav>
@@ -170,6 +176,14 @@ watch(
       >
         <ChartNoAxesCombined class="size-5" />
         <span class="text-[9px] mt-0.5 font-bold">{{ t('nav.summary') }}</span>
+      </RouterLink>
+      <RouterLink
+        to="/integrations"
+        class="mobile-nav-link flex flex-col items-center justify-center text-[#4a5c50]"
+        active-class="mobile-nav-link-active"
+      >
+        <Sparkles class="size-5" />
+        <span class="text-[9px] mt-0.5 font-bold">{{ t('nav.integrations') }}</span>
       </RouterLink>
     </nav>
 

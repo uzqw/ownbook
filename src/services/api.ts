@@ -15,6 +15,70 @@ export interface PageIllustration {
   src: string
 }
 
+export interface McpTokenSummary {
+  id: string
+  name: string
+  prefix: string
+  last_used_at: string
+  created: string
+}
+
+export interface CreatedMcpToken extends McpTokenSummary {
+  token: string
+}
+
+export interface AiStatus {
+  provider: string
+  configured: boolean
+  model: string
+  base_url: string
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AiChatResponse {
+  answer: string
+  model: string
+  context_pages: number[]
+  chapter?: string
+}
+
+async function authedJsonFetch<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', `Bearer ${pb.authStore.token}`)
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const response = await fetch(`${pb.baseUrl}${path}`, { ...init, headers })
+  if (response.status === 401 && retry) {
+    await pb.collection('users').authRefresh()
+    return authedJsonFetch<T>(path, init, false)
+  }
+  if (response.status === 204) {
+    return undefined as T
+  }
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message =
+      (data && typeof data === 'object' && ('error' in data || 'message' in data)
+        ? String(
+            (data as { error?: string; message?: string }).error ||
+              (data as { message?: string }).message,
+          )
+        : '') || `Request failed: ${response.status}`
+    const err = new Error(message) as Error & { code?: string; status?: number }
+    if (data && typeof data === 'object' && 'code' in data) {
+      err.code = String((data as { code?: string }).code)
+    }
+    err.status = response.status
+    throw err
+  }
+  return data as T
+}
+
 const requireUser = () => {
   const user = currentUser()
   if (!user) throw new Error('Not authenticated')
@@ -235,6 +299,44 @@ export const readingApi = {
       filter: `user = "${user.id}"`,
       sort: '-updated',
       expand: 'book',
+    })
+  },
+}
+
+export const mcpTokensApi = {
+  async list(): Promise<McpTokenSummary[]> {
+    const res = await authedJsonFetch<{ items: McpTokenSummary[] }>('/api/mcp-tokens')
+    return res.items || []
+  },
+  create(name: string): Promise<CreatedMcpToken> {
+    return authedJsonFetch<CreatedMcpToken>('/api/mcp-tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    })
+  },
+  revoke(id: string): Promise<void> {
+    return authedJsonFetch<void>(`/api/mcp-tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+}
+
+export const aiApi = {
+  status(): Promise<AiStatus> {
+    return authedJsonFetch<AiStatus>('/api/ai/status')
+  },
+  chat(payload: {
+    book_id: string
+    page_number: number
+    question: string
+    selected_text?: string
+    history?: AiChatMessage[]
+    api_key?: string
+    model?: string
+  }): Promise<AiChatResponse> {
+    return authedJsonFetch<AiChatResponse>('/api/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     })
   },
 }

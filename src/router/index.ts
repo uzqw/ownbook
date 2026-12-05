@@ -10,6 +10,7 @@ const ReaderView = () => import('@/views/books/ReaderView.vue')
 const BookInfoView = () => import('@/views/books/BookInfoView.vue')
 const NotesView = () => import('@/views/notes/NotesView.vue')
 const SummaryView = () => import('@/views/summary/SummaryView.vue')
+const IntegrationsView = () => import('@/views/integrations/IntegrationsView.vue')
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -34,6 +35,7 @@ export const router = createRouter({
         { path: 'books/:id/info', name: 'book-info', component: BookInfoView, props: true },
         { path: 'notes', name: 'notes', component: NotesView },
         { path: 'summary', name: 'summary', component: SummaryView },
+        { path: 'integrations', name: 'integrations', component: IntegrationsView },
       ],
     },
   ],

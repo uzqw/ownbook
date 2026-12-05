@@ -15,12 +15,14 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  Send,
+  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from '@lucide/vue'
-import { bookmarksApi, booksApi, notesApi, pagesApi, readingApi } from '@/services/api'
-import type { PageIllustration } from '@/services/api'
+import { aiApi, bookmarksApi, booksApi, notesApi, pagesApi, readingApi } from '@/services/api'
+import type { AiChatMessage, AiStatus, PageIllustration } from '@/services/api'
 import { installCachedCjkFont } from '@/services/font-cache'
 import Viewer from 'viewerjs'
 import 'viewerjs/dist/viewer.css'
@@ -50,7 +52,20 @@ const notes = ref<NoteRecord[]>([])
 const page = ref(1)
 const pageJump = ref('')
 const noteText = ref('')
-const activeSidePanel = ref<'index' | 'bookmarks' | 'notes' | null>(null)
+const activeSidePanel = ref<'index' | 'bookmarks' | 'notes' | 'grok' | null>(null)
+const aiStatus = ref<AiStatus | null>(null)
+const aiSessionKey = ref(window.sessionStorage.getItem('ownbook-xai-key') || '')
+const aiQuestion = ref('')
+const aiLoading = ref(false)
+const aiError = ref('')
+const aiSavedIdx = ref<number | null>(null)
+interface GrokTurn {
+  role: 'user' | 'assistant'
+  content: string
+  pages?: number[]
+  model?: string
+}
+const aiMessages = ref<GrokTurn[]>([])
 const loading = ref(true)
 const error = ref('')
 const ZOOM_STORAGE_KEY = 'ebook-reader-zoom'
@@ -400,7 +415,9 @@ const sidePanelTitle = computed(() =>
       ? t('reader.bookmarks')
       : activeSidePanel.value === 'notes'
         ? t('reader.notes')
-        : '',
+        : activeSidePanel.value === 'grok'
+          ? t('reader.grokTitle')
+          : '',
 )
 function clampPage(target: number) {
   return Math.min(pageCount.value, Math.max(1, target))
@@ -536,8 +553,80 @@ function onGlobalKeydown(event: KeyboardEvent) {
     next()
   }
 }
-function toggleSidePanel(panel: 'index' | 'bookmarks' | 'notes') {
+function toggleSidePanel(panel: 'index' | 'bookmarks' | 'notes' | 'grok') {
   activeSidePanel.value = activeSidePanel.value === panel ? null : panel
+  if (activeSidePanel.value === 'grok' && !aiStatus.value) {
+    void loadAiStatus()
+  }
+}
+
+async function loadAiStatus() {
+  try {
+    aiStatus.value = await aiApi.status()
+  } catch {
+    // Non-fatal: panel still works with BYOK session key
+  }
+}
+
+function onAiSessionKeyInput(event: Event) {
+  const value = (event.target as HTMLInputElement).value.trim()
+  aiSessionKey.value = value
+  if (value) {
+    window.sessionStorage.setItem('ownbook-xai-key', value)
+  } else {
+    window.sessionStorage.removeItem('ownbook-xai-key')
+  }
+}
+
+async function askGrok(presetPrompt?: string) {
+  if (!book.value || aiLoading.value) return
+  const question = (presetPrompt ?? aiQuestion.value).trim()
+  if (!question) return
+  if (!presetPrompt) aiQuestion.value = ''
+  aiError.value = ''
+
+  const selected = window.getSelection?.()?.toString().trim() || ''
+  const history: AiChatMessage[] = aiMessages.value.slice(-10).map((m) => ({
+    role: m.role,
+    content: m.content,
+  }))
+  aiMessages.value.push({ role: 'user', content: question })
+  aiLoading.value = true
+
+  try {
+    const res = await aiApi.chat({
+      book_id: book.value.id,
+      page_number: page.value,
+      question,
+      selected_text: selected || undefined,
+      history,
+      api_key: !aiStatus.value?.configured ? aiSessionKey.value || undefined : undefined,
+    })
+    aiMessages.value.push({
+      role: 'assistant',
+      content: res.answer,
+      pages: res.context_pages,
+      model: res.model,
+    })
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : t('reader.grokFailed')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function saveGrokReplyToNotes(content: string, idx: number) {
+  if (!book.value) return
+  try {
+    const created = await notesApi.create(book.value.id, page.value, `[Ask Grok]\n${content}`)
+    notes.value = [created, ...notes.value]
+    aiSavedIdx.value = idx
+    window.setTimeout(() => {
+      if (aiSavedIdx.value === idx) aiSavedIdx.value = null
+    }, 1800)
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : t('reader.saveFailed')
+  }
 }
 function resetZoom() {
   zoom.value = 1
@@ -831,6 +920,14 @@ onBeforeUnmount(() => {
             @click="toggleSidePanel('notes')"
             ><NotebookPen data-icon="inline-start" />{{ t('reader.notes') }}</Button
           >
+          <Button
+            variant="ghost"
+            size="sm"
+            :class="activeSidePanel === 'grok' ? 'bg-[#dcebdc]' : ''"
+            :aria-pressed="activeSidePanel === 'grok'"
+            @click="toggleSidePanel('grok')"
+            ><Sparkles data-icon="inline-start" />{{ t('reader.grok') }}</Button
+          >
         </div>
       </header>
     </Transition>
@@ -1089,7 +1186,7 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <template v-else>
+          <template v-else-if="activeSidePanel === 'notes'">
             <Textarea v-model="noteText" :placeholder="t('reader.notePlaceholder')" />
             <Button class="mt-2 w-full" size="sm" @click="addNote">{{
               t('reader.saveNote')
@@ -1103,6 +1200,125 @@ onBeforeUnmount(() => {
                 <strong>{{ t('common.pageN', { n: note.page_number }) }}</strong>
                 <p class="mt-1 whitespace-pre-wrap text-[#384c3d]">{{ note.content }}</p>
               </article>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="flex h-full flex-col gap-3">
+              <div class="flex items-center justify-between gap-2 text-xs text-[#384c3d]">
+                <span>{{ t('reader.grokSubtitle', { n: page }) }}</span>
+                <button
+                  v-if="aiMessages.length"
+                  type="button"
+                  class="font-semibold text-[#0f7643] hover:underline"
+                  @click="aiMessages = []"
+                >
+                  {{ t('reader.grokClearChat') }}
+                </button>
+              </div>
+
+              <div
+                v-if="aiStatus && !aiStatus.configured"
+                class="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900"
+              >
+                <p class="mb-1.5">{{ t('reader.grokKeyNeeded') }}</p>
+                <input
+                  type="password"
+                  :value="aiSessionKey"
+                  :placeholder="t('reader.grokKeyPlaceholder')"
+                  class="h-8 w-full rounded-md border border-amber-300 bg-white px-2 text-xs text-[#142217]"
+                  @input="onAiSessionKeyInput"
+                />
+              </div>
+              <p v-else-if="aiStatus?.configured" class="text-[11px] font-semibold text-[#0f7643]">
+                {{ t('reader.grokServerReady', { model: aiStatus.model }) }}
+              </p>
+
+              <div class="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  :disabled="aiLoading"
+                  @click="askGrok(t('reader.grokSummarize'))"
+                  >{{ t('reader.grokSummarize') }}</Button
+                >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  :disabled="aiLoading"
+                  @click="askGrok(t('reader.grokExplain'))"
+                  >{{ t('reader.grokExplain') }}</Button
+                >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  :disabled="aiLoading"
+                  @click="askGrok(t('reader.grokQuestions'))"
+                  >{{ t('reader.grokQuestions') }}</Button
+                >
+              </div>
+
+              <div
+                v-if="aiError"
+                role="alert"
+                class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs font-semibold text-red-700"
+              >
+                {{ aiError }}
+              </div>
+
+              <div class="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+                <p v-if="!aiMessages.length && !aiLoading" class="text-xs text-[#4a5c50]">
+                  {{ t('reader.grokEmpty') }}
+                </p>
+                <div
+                  v-for="(msg, idx) in aiMessages"
+                  :key="idx"
+                  class="rounded-xl p-3 text-xs leading-relaxed"
+                  :class="
+                    msg.role === 'user'
+                      ? 'ml-6 bg-[#dcebdc] font-semibold text-[#142217]'
+                      : 'border border-[#cbe0bf] bg-white text-[#142217]'
+                  "
+                >
+                  <p class="whitespace-pre-wrap">{{ msg.content }}</p>
+                  <div
+                    v-if="msg.role === 'assistant'"
+                    class="mt-2 flex items-center justify-between gap-2 border-t border-[#edf3e8] pt-1.5 text-[11px] text-[#4a5c50]"
+                  >
+                    <span v-if="msg.pages?.length"
+                      >p.{{ msg.pages.join(', ') }}{{ msg.model ? ` · ${msg.model}` : '' }}</span
+                    >
+                    <button
+                      type="button"
+                      class="font-semibold text-[#0f7643] hover:underline"
+                      @click="saveGrokReplyToNotes(msg.content, idx)"
+                    >
+                      {{
+                        aiSavedIdx === idx ? t('reader.grokSavedNote') : t('reader.grokSaveToNotes')
+                      }}
+                    </button>
+                  </div>
+                </div>
+                <div
+                  v-if="aiLoading"
+                  class="flex items-center gap-2 rounded-xl border border-[#cbe0bf] bg-white p-3 text-xs text-[#384c3d]"
+                >
+                  <Loader2 class="size-3.5 animate-spin text-[#0f7643]" />
+                  {{ t('reader.grokThinking') }}
+                </div>
+              </div>
+
+              <form class="flex items-end gap-1.5 pt-1" @submit.prevent="askGrok()">
+                <Textarea
+                  v-model="aiQuestion"
+                  :placeholder="t('reader.grokPlaceholder')"
+                  class="min-h-[42px] max-h-24 flex-1 text-xs"
+                  @keydown.enter.exact.prevent="askGrok()"
+                />
+                <Button size="sm" type="submit" :disabled="aiLoading || !aiQuestion.trim()">
+                  <Send class="size-3.5" />
+                </Button>
+              </form>
             </div>
           </template>
         </div>
