@@ -147,6 +147,21 @@ func ensureSchema(app core.App) error {
 			timestamps(collection)
 			return collection
 		}},
+		{"api_tokens", func() *core.Collection {
+			// Kept private (nil API rules) so raw hashes are never exposed via
+			// PocketBase's default REST endpoints; managed exclusively through
+			// /api/mcp-tokens.
+			collection := core.NewBaseCollection("api_tokens")
+			collection.Fields.Add(
+				relationField("user", users.Id),
+				textField("name", true, 100),
+				textField("prefix", true, 24),
+				textField("token_hash", true, 128),
+				&core.DateField{Name: "last_used_at"},
+			)
+			timestamps(collection)
+			return collection
+		}},
 	}
 	for _, definition := range definitions {
 		if _, err := findOrCreateCollection(app, definition.name, definition.create); err != nil {

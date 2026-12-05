@@ -25,7 +25,7 @@ func TestEnsureSchemaInitializesFreshDatabase(t *testing.T) {
 	if err := ensureSchema(app); err != nil {
 		t.Fatalf("second initialization: %v", err)
 	}
-	for _, name := range []string{"users", "books", "book_pages", "bookmarks", "notes", "reading_records"} {
+	for _, name := range []string{"users", "books", "book_pages", "bookmarks", "notes", "reading_records", "api_tokens"} {
 		if _, err := app.FindCollectionByNameOrId(name); err != nil {
 			t.Errorf("collection %s: %v", name, err)
 		}

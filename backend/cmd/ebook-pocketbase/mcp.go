@@ -361,19 +361,212 @@ func mcpSearchInBook(app core.App) server.ToolHandlerFunc {
 	}
 }
 
-// registerMCP mounts a read-only MCP server (streamable HTTP, stateless) at
-// /mcp inside the PocketBase process. The route wrapper is the auth gate:
-// no/invalid Bearer token → 401 before any MCP processing; a valid token's
-// user id is injected into the request context, and every tool additionally
-// scopes its queries to that user (books.user = user id) so one user can
-// never read another user's books or pages.
+// registerMCP mounts a stateless Streamable HTTP MCP server at /mcp inside the
+// PocketBase process. The route wrapper is the auth gate: no/invalid Bearer
+// token → 401 before any MCP processing; both long-lived personal API tokens
+// ("obk_...") and PocketBase user auth tokens are accepted. Every tool scopes
+// its queries to the authenticated user (books.user = user id) so one user can
+// never access another user's books, notes, bookmarks, or reading progress.
 //
 // The route is registered for POST only (not Any): the app's static frontend
 // route is GET /{path...}, and Go's ServeMux panics on an all-methods pattern
 // conflicting with it regardless of registration order. MCP streamable HTTP
 // clients send JSON-RPC exclusively via POST, so POST-only loses nothing.
+func mcpListNotes(app core.App) server.ToolHandlerFunc {
+	type noteRow struct {
+		ID         string `json:"id"`
+		BookID     string `json:"book_id"`
+		PageNumber int    `json:"page_number"`
+		Content    string `json:"content"`
+		Updated    string `json:"updated"`
+	}
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, _ := ctx.Value(mcpUserContextKey{}).(string)
+		if userID == "" {
+			return mcp.NewToolResultError("unauthenticated"), nil
+		}
+		bookID := strings.TrimSpace(req.GetString("book_id", ""))
+		filter := "user = {:user}"
+		params := dbx.Params{"user": userID}
+		if bookID != "" {
+			if _, failure := mcpOwnedBook(app, ctx, bookID); failure != nil {
+				return failure, nil
+			}
+			filter = "user = {:user} && book = {:book}"
+			params["book"] = bookID
+		}
+		records, err := app.FindRecordsByFilter("notes", filter, "-updated", 100, 0, params)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		rows := make([]noteRow, 0, len(records))
+		for _, rec := range records {
+			rows = append(rows, noteRow{
+				ID:         rec.Id,
+				BookID:     rec.GetString("book"),
+				PageNumber: rec.GetInt("page_number"),
+				Content:    rec.GetString("content"),
+				Updated:    rec.GetString("updated"),
+			})
+		}
+		return mcpJSONResult(rows), nil
+	}
+}
+
+func mcpCreateNote(app core.App) server.ToolHandlerFunc {
+	type createdNote struct {
+		ID         string `json:"id"`
+		BookID     string `json:"book_id"`
+		PageNumber int    `json:"page_number"`
+		Content    string `json:"content"`
+	}
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, _ := ctx.Value(mcpUserContextKey{}).(string)
+		if userID == "" {
+			return mcp.NewToolResultError("unauthenticated"), nil
+		}
+		bookID, err := req.RequireString("book_id")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		pageNumber, err := req.RequireInt("page_number")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		content, err := req.RequireString("content")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		content = strings.TrimSpace(content)
+		if content == "" {
+			return mcp.NewToolResultError("content cannot be empty"), nil
+		}
+		book, failure := mcpOwnedBook(app, ctx, bookID)
+		if failure != nil {
+			return failure, nil
+		}
+		if pageNumber < 1 {
+			pageNumber = 1
+		}
+		if pageCount := book.GetInt("page_count"); pageCount > 0 && pageNumber > pageCount {
+			pageNumber = pageCount
+		}
+		collection, err := app.FindCollectionByNameOrId("notes")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		rec := core.NewRecord(collection)
+		rec.Set("book", book.Id)
+		rec.Set("user", userID)
+		rec.Set("page_number", pageNumber)
+		rec.Set("content", content)
+		if err := app.Save(rec); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		return mcpJSONResult(createdNote{
+			ID:         rec.Id,
+			BookID:     book.Id,
+			PageNumber: pageNumber,
+			Content:    content,
+		}), nil
+	}
+}
+
+func mcpListBookmarks(app core.App) server.ToolHandlerFunc {
+	type bookmarkRow struct {
+		ID         string `json:"id"`
+		BookID     string `json:"book_id"`
+		PageNumber int    `json:"page_number"`
+		Title      string `json:"title"`
+		Note       string `json:"note"`
+	}
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, _ := ctx.Value(mcpUserContextKey{}).(string)
+		if userID == "" {
+			return mcp.NewToolResultError("unauthenticated"), nil
+		}
+		bookID := strings.TrimSpace(req.GetString("book_id", ""))
+		filter := "user = {:user}"
+		params := dbx.Params{"user": userID}
+		if bookID != "" {
+			if _, failure := mcpOwnedBook(app, ctx, bookID); failure != nil {
+				return failure, nil
+			}
+			filter = "user = {:user} && book = {:book}"
+			params["book"] = bookID
+		}
+		records, err := app.FindRecordsByFilter("bookmarks", filter, "page_number", 100, 0, params)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		rows := make([]bookmarkRow, 0, len(records))
+		for _, rec := range records {
+			rows = append(rows, bookmarkRow{
+				ID:         rec.Id,
+				BookID:     rec.GetString("book"),
+				PageNumber: rec.GetInt("page_number"),
+				Title:      rec.GetString("title"),
+				Note:       rec.GetString("note"),
+			})
+		}
+		return mcpJSONResult(rows), nil
+	}
+}
+
+func mcpGetReadingProgress(app core.App) server.ToolHandlerFunc {
+	type progressRow struct {
+		BookID      string  `json:"book_id"`
+		Title       string  `json:"title"`
+		PageNumber  int     `json:"page_number"`
+		PageCount   int     `json:"page_count"`
+		Progress    float64 `json:"progress"`
+		ReadSeconds int     `json:"read_seconds"`
+		Updated     string  `json:"updated"`
+	}
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		userID, _ := ctx.Value(mcpUserContextKey{}).(string)
+		if userID == "" {
+			return mcp.NewToolResultError("unauthenticated"), nil
+		}
+		bookID := strings.TrimSpace(req.GetString("book_id", ""))
+		filter := "user = {:user}"
+		params := dbx.Params{"user": userID}
+		if bookID != "" {
+			if _, failure := mcpOwnedBook(app, ctx, bookID); failure != nil {
+				return failure, nil
+			}
+			filter = "user = {:user} && book = {:book}"
+			params["book"] = bookID
+		}
+		records, err := app.FindRecordsByFilter("reading_records", filter, "-updated", 100, 0, params)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		rows := make([]progressRow, 0, len(records))
+		for _, rec := range records {
+			bid := rec.GetString("book")
+			title := ""
+			pageCount := 0
+			if b, bErr := app.FindRecordById("books", bid); bErr == nil && b.GetString("user") == userID {
+				title = b.GetString("title")
+				pageCount = b.GetInt("page_count")
+			}
+			rows = append(rows, progressRow{
+				BookID:      bid,
+				Title:       title,
+				PageNumber:  rec.GetInt("page_number"),
+				PageCount:   pageCount,
+				Progress:    rec.GetFloat("progress"),
+				ReadSeconds: rec.GetInt("read_seconds"),
+				Updated:     rec.GetString("updated"),
+			})
+		}
+		return mcpJSONResult(rows), nil
+	}
+}
+
 func registerMCP(app core.App, e *core.ServeEvent) {
-	srv := server.NewMCPServer("ebook-reader", "0.1.0", server.WithToolCapabilities(true))
+	srv := server.NewMCPServer("ownbook", "0.2.0", server.WithToolCapabilities(true))
 
 	srv.AddTool(mcp.NewTool("list_books",
 		mcp.WithDescription("List all books owned by the authenticated user (id, title, author, page_count, current_page, parse_status)."),
@@ -404,14 +597,36 @@ func registerMCP(app core.App, e *core.ServeEvent) {
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to search for.")),
 	), mcpSearchInBook(app))
 
-	h := server.NewStreamableHTTPServer(srv)
+	srv.AddTool(mcp.NewTool("list_notes",
+		mcp.WithDescription("List the authenticated user's reading notes, optionally filtered by book_id."),
+		mcp.WithString("book_id", mcp.Description("Optional book id from list_books to filter notes.")),
+	), mcpListNotes(app))
+
+	srv.AddTool(mcp.NewTool("create_note",
+		mcp.WithDescription("Save a new reading note on a specific page of a book owned by the authenticated user."),
+		mcp.WithString("book_id", mcp.Required(), mcp.Description("Book id from list_books.")),
+		mcp.WithNumber("page_number", mcp.Required(), mcp.Description("1-based page number to attach the note to.")),
+		mcp.WithString("content", mcp.Required(), mcp.Description("Markdown or plain-text note content.")),
+	), mcpCreateNote(app))
+
+	srv.AddTool(mcp.NewTool("list_bookmarks",
+		mcp.WithDescription("List the authenticated user's bookmarks, optionally filtered by book_id."),
+		mcp.WithString("book_id", mcp.Description("Optional book id from list_books to filter bookmarks.")),
+	), mcpListBookmarks(app))
+
+	srv.AddTool(mcp.NewTool("get_reading_progress",
+		mcp.WithDescription("Get recent reading progress, current page, and total reading time for books owned by the authenticated user."),
+		mcp.WithString("book_id", mcp.Description("Optional book id from list_books to filter progress.")),
+	), mcpGetReadingProgress(app))
+
+	h := server.NewStreamableHTTPServer(srv, server.WithStateLess(true))
 
 	e.Router.POST("/mcp", func(re *core.RequestEvent) error {
 		token := authTokenFromHTTPRequest(re.Request)
 		if token == "" {
 			return re.String(http.StatusUnauthorized, `{"error":"missing auth token"}`)
 		}
-		auth, err := app.FindAuthRecordByToken(token, core.TokenTypeAuth)
+		auth, err := authenticateMCPRequest(app, token)
 		if err != nil {
 			return re.String(http.StatusUnauthorized, `{"error":"invalid auth token"}`)
 		}

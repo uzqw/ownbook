@@ -1,0 +1,326 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/pocketbase/pocketbase/apis"
+	"github.com/pocketbase/pocketbase/core"
+)
+
+func startTestServer(t *testing.T, app core.App) string {
+	t.Helper()
+	router, err := apis.NewRouter(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveEvent := &core.ServeEvent{App: app, Router: router}
+	if err := app.OnServe().Trigger(serveEvent, func(e *core.ServeEvent) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	mux, err := router.BuildMux()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+func TestMCPPersonalTokenLifecycleAndStatelessTools(t *testing.T) {
+	withStaticDir(t)
+	app := newSchemaTestApp(t)
+
+	owner, err := app.FindAuthRecordByEmail("users", "demo@e.co")
+	if err != nil {
+		t.Fatalf("find demo user: %v", err)
+	}
+	sessionToken, err := owner.NewAuthToken()
+	if err != nil {
+		t.Fatalf("session token: %v", err)
+	}
+
+	books, err := app.FindCollectionByNameOrId("books")
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := core.NewRecord(books)
+	book.Set("user", owner.Id)
+	book.Set("title", "Grok Handbook")
+	book.Set("author", "Builder")
+	book.Set("parse_status", "completed")
+	book.Set("page_count", 10)
+	book.Set("current_page", 3)
+	if err := app.SaveNoValidate(book); err != nil {
+		t.Fatal(err)
+	}
+
+	bookmarks, err := app.FindCollectionByNameOrId("bookmarks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bm := core.NewRecord(bookmarks)
+	bm.Set("book", book.Id)
+	bm.Set("user", owner.Id)
+	bm.Set("page_number", 3)
+	bm.Set("title", "Key insight")
+	bm.Set("note", "Re-read later")
+	if err := app.SaveNoValidate(bm); err != nil {
+		t.Fatal(err)
+	}
+
+	records, err := app.FindCollectionByNameOrId("reading_records")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := core.NewRecord(records)
+	rr.Set("book", book.Id)
+	rr.Set("user", owner.Id)
+	rr.Set("page_number", 3)
+	rr.Set("progress", 0.3)
+	rr.Set("read_seconds", 420)
+	if err := app.SaveNoValidate(rr); err != nil {
+		t.Fatal(err)
+	}
+
+	baseURL := startTestServer(t, app)
+
+	// 1. Create a personal API token
+	createReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/mcp-tokens", strings.NewReader(`{"name":"Grok Remote MCP"}`))
+	createReq.Header.Set("Authorization", "Bearer "+sessionToken)
+	createReq.Header.Set("Content-Type", "application/json")
+	createResp, err := http.DefaultClient.Do(createReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer createResp.Body.Close()
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/mcp-tokens = %d, want 201", createResp.StatusCode)
+	}
+	var created struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Prefix string `json:"prefix"`
+		Token  string `json:"token"`
+	}
+	if err := json.NewDecoder(createResp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(created.Token, mcpTokenPrefix) || created.ID == "" {
+		t.Fatalf("unexpected token response: %+v", created)
+	}
+
+	// 2. List tokens never exposes raw token
+	listReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/mcp-tokens", nil)
+	listReq.Header.Set("Authorization", "Bearer "+sessionToken)
+	listResp, err := http.DefaultClient.Do(listReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listResp.Body.Close()
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/mcp-tokens = %d, want 200", listResp.StatusCode)
+	}
+	var listed struct {
+		Items []apiTokenSummary `json:"items"`
+	}
+	if err := json.NewDecoder(listResp.Body).Decode(&listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Items) != 1 || listed.Items[0].Name != "Grok Remote MCP" {
+		t.Fatalf("listed tokens = %+v", listed.Items)
+	}
+
+	// 3. Authenticate MCP with personal API token and test new tools
+	c := newMCPClient(t, baseURL, created.Token)
+
+	noteRes := callTool(t, c, "create_note", map[string]any{
+		"book_id":     book.Id,
+		"page_number": 3,
+		"content":     "Summary from Grok",
+	})
+	if noteRes.IsError {
+		t.Fatalf("create_note error: %s", toolText(t, noteRes))
+	}
+
+	notesRes := callTool(t, c, "list_notes", map[string]any{"book_id": book.Id})
+	if notesRes.IsError || !strings.Contains(toolText(t, notesRes), "Summary from Grok") {
+		t.Fatalf("list_notes unexpected: err=%v text=%s", notesRes.IsError, toolText(t, notesRes))
+	}
+
+	bmRes := callTool(t, c, "list_bookmarks", map[string]any{"book_id": book.Id})
+	if bmRes.IsError || !strings.Contains(toolText(t, bmRes), "Key insight") {
+		t.Fatalf("list_bookmarks unexpected: err=%v text=%s", bmRes.IsError, toolText(t, bmRes))
+	}
+
+	progRes := callTool(t, c, "get_reading_progress", map[string]any{"book_id": book.Id})
+	if progRes.IsError || !strings.Contains(toolText(t, progRes), "Grok Handbook") {
+		t.Fatalf("get_reading_progress unexpected: err=%v text=%s", progRes.IsError, toolText(t, progRes))
+	}
+
+	// 4. Stateless call without Mcp-Session-Id succeeds directly
+	rawReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	rawReq.Header.Set("Authorization", "Bearer "+created.Token)
+	rawReq.Header.Set("Content-Type", "application/json")
+	rawReq.Header.Set("Accept", "application/json, text/event-stream")
+	rawResp, err := http.DefaultClient.Do(rawReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rawResp.Body.Close()
+	if rawResp.StatusCode != http.StatusOK {
+		t.Fatalf("stateless tools/list = %d, want 200", rawResp.StatusCode)
+	}
+
+	// 5. Revoke token and verify MCP rejects it
+	delReq, _ := http.NewRequest(http.MethodDelete, baseURL+"/api/mcp-tokens/"+created.ID, nil)
+	delReq.Header.Set("Authorization", "Bearer "+sessionToken)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = delResp.Body.Close()
+	if delResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /api/mcp-tokens = %d, want 204", delResp.StatusCode)
+	}
+
+	afterReq, _ := http.NewRequest(http.MethodPost, baseURL+"/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
+	afterReq.Header.Set("Authorization", "Bearer "+created.Token)
+	afterReq.Header.Set("Content-Type", "application/json")
+	afterResp, err := http.DefaultClient.Do(afterReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = afterResp.Body.Close()
+	if afterResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked token POST /mcp = %d, want 401", afterResp.StatusCode)
+	}
+}
+
+func TestAskGrokChatEndpoint(t *testing.T) {
+	withStaticDir(t)
+	app := newSchemaTestApp(t)
+
+	owner, err := app.FindAuthRecordByEmail("users", "demo@e.co")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, err := owner.NewAuthToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	books, err := app.FindCollectionByNameOrId("books")
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := core.NewRecord(books)
+	book.Set("user", owner.Id)
+	book.Set("title", "Distributed Systems")
+	book.Set("author", "A. Author")
+	book.Set("parse_status", "completed")
+	book.Set("page_count", 5)
+	book.Set("current_page", 2)
+	book.Set("toc", []tocItem{{Title: "Chapter 1: Consensus", Page: 1, Level: 1}})
+	if err := app.SaveNoValidate(book); err != nil {
+		t.Fatal(err)
+	}
+
+	pages, err := app.FindCollectionByNameOrId("book_pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := 1; p <= 3; p++ {
+		rec := core.NewRecord(pages)
+		rec.Set("book", book.Id)
+		rec.Set("page_number", p)
+		rec.Set("text", "Raft separates leader election and log replication.")
+		if err := app.SaveNoValidate(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var capturedAuth string
+	var capturedPrompt string
+	mockXAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		capturedAuth = r.Header.Get("Authorization")
+		var payload struct {
+			Model    string          `json:"model"`
+			Messages []aiChatMessage `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if len(payload.Messages) > 0 {
+			capturedPrompt = payload.Messages[0].Content
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"grok-3-mini","choices":[{"message":{"content":"Raft splits consensus into leader election and log replication [p.2]."}}]}`))
+	}))
+	defer mockXAI.Close()
+
+	t.Setenv("XAI_API_BASE", mockXAI.URL)
+	t.Setenv("XAI_API_KEY", "xai-test-key")
+	t.Setenv("XAI_MODEL", "grok-3-mini")
+
+	baseURL := startTestServer(t, app)
+
+	// Status endpoint reports configured=true
+	statusReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/ai/status", nil)
+	statusReq.Header.Set("Authorization", "Bearer "+sessionToken)
+	statusResp, err := http.DefaultClient.Do(statusReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer statusResp.Body.Close()
+	var status struct {
+		Provider   string `json:"provider"`
+		Configured bool   `json:"configured"`
+		Model      string `json:"model"`
+	}
+	if err := json.NewDecoder(statusResp.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Provider != "xai" || !status.Configured || status.Model != "grok-3-mini" {
+		t.Fatalf("unexpected /api/ai/status: %+v", status)
+	}
+
+	// Chat endpoint injects page context and proxies to xAI
+	body, _ := json.Marshal(aiChatRequest{
+		BookID:     book.Id,
+		PageNumber: 2,
+		Question:   "Summarize this page",
+	})
+	chatReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/ai/chat", bytes.NewReader(body))
+	chatReq.Header.Set("Authorization", "Bearer "+sessionToken)
+	chatReq.Header.Set("Content-Type", "application/json")
+	chatResp, err := http.DefaultClient.Do(chatReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chatResp.Body.Close()
+	if chatResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/ai/chat = %d, want 200", chatResp.StatusCode)
+	}
+	var out aiChatResponse
+	if err := json.NewDecoder(chatResp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Answer, "[p.2]") || out.Chapter != "Chapter 1: Consensus" || len(out.ContextPages) != 3 {
+		t.Fatalf("unexpected chat output: %+v", out)
+	}
+	if capturedAuth != "Bearer xai-test-key" {
+		t.Errorf("upstream Authorization = %q, want Bearer xai-test-key", capturedAuth)
+	}
+	if !strings.Contains(capturedPrompt, "Distributed Systems") || !strings.Contains(capturedPrompt, "Raft separates") {
+		t.Errorf("system prompt missing book context: %s", capturedPrompt)
+	}
+}

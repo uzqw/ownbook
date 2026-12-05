@@ -579,7 +579,7 @@ func TestMCPForeignBookScoped(t *testing.T) {
 	t.Cleanup(ts.Close)
 
 	c := newMCPClient(t, ts.URL, token)
-	for _, name := range []string{"get_toc", "get_section_text", "get_pages", "search_in_book"} {
+	for _, name := range []string{"get_toc", "get_section_text", "get_pages", "search_in_book", "list_notes", "create_note", "list_bookmarks", "get_reading_progress"} {
 		args := map[string]any{"book_id": foreign.Id}
 		switch name {
 		case "get_section_text":
@@ -589,6 +589,9 @@ func TestMCPForeignBookScoped(t *testing.T) {
 			args["to_page"] = 1
 		case "search_in_book":
 			args["query"] = "secret"
+		case "create_note":
+			args["page_number"] = 1
+			args["content"] = "nope"
 		}
 		res := callTool(t, c, name, args)
 		if !res.IsError {
