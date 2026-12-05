@@ -1,10 +1,17 @@
 # ownbook
 
-**A self-hosted ebook reader your LLM can read.**
+[![CI](https://github.com/uzqw/ownbook/actions/workflows/ci.yml/badge.svg)](https://github.com/uzqw/ownbook/actions/workflows/ci.yml)
+[![Docker Multi-Arch](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/uzqw/ownbook)
+[![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-0f7643)](https://modelcontextprotocol.io)
+[![xAI Grok Ready](https://img.shields.io/badge/xAI-Grok%20Remote%20MCP%20%2B%20Ask%20Grok-111111)](https://docs.x.ai)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 
-Upload PDF/EPUB/MOBI, read them in the browser on any device, keep your
-progress in sync — and let Claude, Cursor, or any MCP client browse your
-library and quote chapters through the built-in read-only MCP server.
+**A self-hosted ebook reader built for AI — native xAI Grok integration + embedded MCP server.**
+
+Upload PDF, EPUB, and MOBI books, read them in the browser across any device with synced
+progress and notes, ask **Grok** questions grounded in the page you are reading, and let
+**Grok Remote MCP**, Cursor, Claude, or any MCP client browse your library, quote chapters,
+and save study notes directly through the built-in stateless Streamable HTTP MCP server.
 
 ![Library](docs/screenshots/v2-library.png)
 
@@ -15,29 +22,9 @@ library and quote chapters through the built-in read-only MCP server.
   <img src="docs/screenshots/m-dark-reader.png" width="280" />
 </p>
 
-**One command:**
+## Quick Start (One Command)
 
-```bash
-docker run -d -p 18094:18093 -v ownbook-data:/app/pb_data uzqw/ownbook:latest
-```
-
-Open <http://127.0.0.1:18094> — first-run bootstrap creates the schema and a
-demo account automatically.
-
-## Why not Calibre-Web / Kavita?
-
-- Single container, single Go binary + PocketBase — no external DB, no sidecars.
-- Per-device reading progress, bookmarks, and notes sync through one backend.
-- **Embedded MCP server**: your LLM assistant can list shelves, walk TOCs, and
-  read page ranges — no plugins, no extra service. (See [MCP server](#mcp-server).)
-
-⭐ If this is useful, a star helps others find it.
-
-## Deployment
-
-### Docker Hub image
-
-The published image currently supports `linux/amd64`:
+Multi-arch Docker image (`linux/amd64` and `linux/arm64`):
 
 ```bash
 docker run -d \
@@ -45,25 +32,175 @@ docker run -d \
   --restart unless-stopped \
   -p 18094:18093 \
   -v ownbook-data:/app/pb_data \
+  -e XAI_API_KEY="${XAI_API_KEY:-}" \
   uzqw/ownbook:latest
 ```
 
-Open <http://127.0.0.1:18094>. On first start the container automatically creates
-the PocketBase schema and the default accounts shown below; no separate bootstrap
-command is required.
+Open <http://127.0.0.1:18094> — first-run bootstrap creates the PocketBase schema and a
+demo account automatically (`demo@e.co` / `demo1234`). Change default credentials before
+exposing the service publicly.
 
-Upgrade without losing books or reading data:
+## Why ownbook?
+
+- **Single container, zero external DB**: One Go binary + embedded PocketBase SQLite +
+  Vue 3 frontend. No sidecars, no separate PostgreSQL/Redis.
+- **Built-in "Ask Grok" reading companion**: Summarize the current page, unpack tricky
+  concepts with page citations (`[p.N]`), generate study questions, and save answers
+  straight to your reading notes — powered by xAI (`XAI_API_KEY` or browser-session BYOK).
+- **Native Remote MCP Server (`/mcp`)**: Stateless Streamable HTTP MCP embedded inside
+  the same binary, secured with revocable long-lived personal tokens (`obk_...`) — ready
+  out of the box for **xAI Grok Remote MCP**, Cursor, Claude Desktop, and custom agents.
+- **Real cross-device reading**: PDF/EPUB/MOBI parsing, reflow + original page modes,
+  dark/ink/coffee/OLED themes, illustration zoom, bookmarks, notes, and reading stats.
+
+⭐ If this is useful, a star helps others find it.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Browser (Vue 3 Reader + Ask Grok UI)"] -->|HTTP / REST| Server["ownbook (Single Go + PocketBase Binary)"]
+  Grok["xAI Grok API / Remote MCP"] <-->|"POST /mcp (Stateless Streamable HTTP)"| Server
+  MCPClients["Cursor / Claude / Any MCP Client"] <-->|"POST /mcp (Bearer obk_...)"| Server
+  Server -->|Ask Grok Chat| XAI["api.x.ai/v1/chat/completions"]
+  Server --> DB["Embedded SQLite + Book Files (/app/pb_data)"]
+```
+
+## Ask Grok (In-Reader Companion)
+
+Open any book and click **Ask Grok** in the reader toolbar:
+
+- Grounded automatically in the pages around your current reading position plus the active
+  chapter title and any highlighted text.
+- One-click prompts (**Summarize page**, **Explain key concepts**, **Study questions**) or
+  free-form multi-turn Q&A with `[p.N]` page citations.
+- One-click **Save to notes** to turn any Grok explanation into a permanent page note.
+
+Configure on the server via environment variables (or paste a session-only key in the
+reader UI):
+
+```bash
+XAI_API_KEY=xai-...
+XAI_API_BASE=https://api.x.ai/v1
+XAI_MODEL=grok-3-mini
+```
+
+## Embedded MCP Server (Grok Remote MCP Ready)
+
+`ownbook` exposes a **stateless Streamable HTTP** [Model Context Protocol](https://modelcontextprotocol.io)
+server at `<base-url>/mcp` inside the same PocketBase process.
+
+### 1. Create a personal MCP token
+
+Sign in to `ownbook`, open **AI & MCP** in the sidebar, and click **Generate token**.
+You will receive a revocable long-lived bearer token (`obk_...`) scoped strictly to your
+account. (Standard 5-day PocketBase auth tokens remain supported as well.)
+
+### 2. Connect with xAI Grok Remote MCP
+
+Full runnable scripts live in [examples/grok-mcp/](examples/grok-mcp/README.md).
+
+**Python (xAI OpenAI-compatible Responses API):**
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["XAI_API_KEY"],
+    base_url="https://api.x.ai/v1",
+)
+
+response = client.responses.create(
+    model="grok-4",
+    input="List my books in ownbook and summarize chapter 1 of the most recent one.",
+    tools=[
+        {
+            "type": "mcp",
+            "server_label": "ownbook",
+            "server_url": "https://books.example.com/mcp",
+            "authorization": f"Bearer {os.environ['OWNBOOK_MCP_TOKEN']}",
+        }
+    ],
+)
+print(response.output_text)
+```
+
+**TypeScript (Vercel AI SDK + `@ai-sdk/xai`):**
+
+```typescript
+import { xai } from '@ai-sdk/xai'
+import { generateText } from 'ai'
+
+const result = await generateText({
+  model: xai('grok-4'),
+  prompt: 'Check my reading progress and synthesize my latest notes.',
+  tools: {
+    ownbook: xai.tools.mcpServer({
+      serverUrl: 'https://books.example.com/mcp',
+      serverLabel: 'ownbook',
+      authorization: `Bearer ${process.env.OWNBOOK_MCP_TOKEN}`,
+    }),
+  },
+})
+```
+
+### 3. Connect with Cursor / Claude Desktop / Any MCP Client
+
+```json
+{
+  "mcpServers": {
+    "ownbook": {
+      "url": "https://books.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer obk_your_personal_token"
+      }
+    }
+  }
+}
+```
+
+### Available MCP Tools
+
+Every tool enforces per-user ownership isolation so one account can never access another
+account's library or notes.
+
+| Tool                   | Arguments                                           | Returns                                                          |
+| ---------------------- | --------------------------------------------------- | ---------------------------------------------------------------- |
+| `list_books`           | —                                                   | Books with `id`, `title`, `author`, `page_count`, `parse_status` |
+| `get_toc`              | `book_id`                                           | TOC tree: `title`, `page`, `level`, `children`                   |
+| `get_section_text`     | `book_id`, `section_title`, `start_page` (optional) | Section text (~10 pages/call) plus `next_page` cursor            |
+| `get_pages`            | `book_id`, `from_page`, `to_page`                   | Text for an explicit page range (`--- p.N ---` separators)       |
+| `search_in_book`       | `book_id`, `query`                                  | Case-insensitive matching `page_number` and line snippets        |
+| `list_notes`           | `book_id` (optional)                                | Your saved reading notes across the library or for one book      |
+| `create_note`          | `book_id`, `page_number`, `content`                 | Saves a new note directly onto a page in your library            |
+| `list_bookmarks`       | `book_id` (optional)                                | Your bookmarks with `page_number`, `title`, and `note`           |
+| `get_reading_progress` | `book_id` (optional)                                | Current page, completion ratio, and reading duration             |
+
+Quick smoke test with `curl` (no session state required):
+
+```bash
+curl -s -X POST http://127.0.0.1:18094/mcp \
+  -H "Authorization: Bearer $OWNBOOK_MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+## Deployment
+
+### Upgrade Docker container without losing data
 
 ```bash
 docker pull uzqw/ownbook:latest
 docker rm -f ownbook
 docker run -d --name ownbook --restart unless-stopped \
-  -p 18094:18093 -v ownbook-data:/app/pb_data uzqw/ownbook:latest
+  -p 18094:18093 -v ownbook-data:/app/pb_data \
+  -e XAI_API_KEY="${XAI_API_KEY:-}" \
+  uzqw/ownbook:latest
 ```
 
-### Build from source
-
-A Linux host only needs Docker with Compose v2 and `make`:
+### Build from source (Docker Compose)
 
 ```bash
 git clone https://github.com/uzqw/ownbook.git
@@ -71,230 +208,34 @@ cd ownbook
 make deploy
 ```
 
-The command creates `.env` when missing, builds the image, and starts the app at
-<http://127.0.0.1:18094>. Review the generated `.env` credentials before exposing
-that port publicly. Set `DOCKER_HOST_PORT` to use another host port.
+This creates `.env` from `.env.example` if missing, builds the image locally, and serves
+the app at <http://127.0.0.1:18094> (override with `DOCKER_HOST_PORT`). Review generated
+credentials in `.env` before exposing publicly.
 
-Deployment stores PocketBase data under
-`${APP_DATA_ROOT}/ownbook/pb_data`. Set `APP_DATA_ROOT` to an absolute
-application data root, or leave it unset to use the XDG user default:
+For reverse-proxy HTTPS / internal Caddy / observability overlays or custom build mirrors,
+see [docs/platform-deployment.md](docs/platform-deployment.md).
 
-```text
-${XDG_DATA_HOME:-$HOME/.local/share}/uzqw/apps
-```
+## Roadmap
 
-The deployment path resolver rejects repository-local and unsafe roots. Path
-parameterization does not migrate existing data; follow the migration runbook
-before deploying against a new data directory.
+Planned milestones powered by the Grok & MCP ecosystem:
 
-For local development, run the foreground services with:
-
-```bash
-task setup
-task doctor
-task dev
-```
-
-The backend initializes missing collections and default accounts automatically.
-`task bootstrap` remains available to reconcile schema changes manually.
-
-Default local backend address:
-
-```text
-http://127.0.0.1:8090
-```
-
-### Platform-managed HTTPS
-
-The Docker image serves HTTP; configure HTTPS in your own Caddy, Nginx, or other
-reverse proxy. The local platform deployment's `https://${PLATFORM_HOST}:18094`
-endpoint uses Caddy's internal CA.
-Every client must trust the gateway's **root CA**; merely bypassing the browser
-warning for one leaf certificate is not sufficient. Caddy rotates its default
-12-hour leaf certificates, and an untrusted replacement makes in-page requests
-fail with `Failed to fetch` until a top-level navigation handles the certificate
-again.
-
-For the local platform deployment, download the public root certificate over the
-non-TLS gateway endpoint, install it in the client operating system, and restart
-the browser:
-
-```bash
-curl http://${PLATFORM_HOST}:18089/caddy-local-root.crt \
-  -o caddy-local-root.crt
-```
-
-Install it on Arch/Manjaro Linux:
-
-```bash
-sudo trust anchor --store caddy-local-root.crt
-sudo update-ca-trust
-```
-
-Or on Debian/Ubuntu Linux:
-
-```bash
-sudo install -m 0644 caddy-local-root.crt \
-  /usr/local/share/ca-certificates/caddy-local-root.crt
-sudo update-ca-certificates
-```
-
-Fully quit and reopen the browser after changing the trust store. See the
-platform `ACCESS.md` for macOS, Fedora/RHEL, Chrome/Chromium NSS, and Firefox
-instructions. Preserve the platform Caddy data directory; replacing it creates
-a new root CA that must be installed on every client again.
-
-## Features
-
-- PocketBase-based authentication and file storage.
-- Upload, parse, list, and delete PDF, EPUB, and MOBI books.
-- Page image rendering and extracted page text for reading.
-- Bookmarks, notes, reading progress, and per-book metadata.
-- Shared reading state across devices through one deployed backend.
-- Read-only MCP server so LLM clients can browse the library and read chapters.
-
-## MCP server
-
-The backend embeds a read-only [Model Context Protocol](https://modelcontextprotocol.io)
-server at `<base-url>/mcp` (streamable HTTP, same PocketBase process, no second
-service). Any MCP client can list the library, walk a book's table of contents, and
-read chapters or page ranges.
-
-Use the URL you already reach the app on:
-
-- `task dev` serves the backend directly, so it is the default local address
-  `http://127.0.0.1:8090/mcp`.
-- A deployed stack is reached through its reverse proxy — on the local platform
-  deployment, `https://${PLATFORM_HOST}:18094/mcp`. The compose stack publishes no
-  host port, so there is no `127.0.0.1:<port>` shortcut to the running container.
-
-Authentication reuses PocketBase user tokens: send `Authorization: Bearer <token>`.
-Every tool is scoped to the token's user, so one account cannot read another
-account's books; mint the token from the account that owns the books. Credentials
-live in `.env` as `APP_USER_EMAIL` / `APP_USER_PASSWORD`:
-
-```bash
-set -a; . ./.env; set +a
-TOKEN=$(curl -s -X POST "${EBOOK_BASE_URL:-https://${PLATFORM_HOST}:18094}"\
-  /api/collections/users/auth-with-password \
-  -H 'Content-Type: application/json' \
-  --data "$(jq -nc --arg i "$APP_USER_EMAIL" --arg p "$APP_USER_PASSWORD" \
-    '{identity:$i,password:$p}')" | jq -r .token)
-export EBOOK_PB_TOKEN="$TOKEN"
-```
-
-The `demo@e.co` / `demo1234` pair in `.env.example` only matches a stack
-bootstrapped from that file; a stack with its own `.env` has its own accounts.
-
-Tokens are not permanent. The `users` collection sets `authToken.duration` to
-`432000`, i.e. 5 days, so any token a client caches goes stale on its own and the
-client has to mint a fresh one once calls start failing with
-`401 {"error":"invalid auth token"}`.
-
-Tools:
-
-| Tool               | Arguments                                           | Returns                                                    |
-| ------------------ | --------------------------------------------------- | ---------------------------------------------------------- |
-| `list_books`       | –                                                   | Books with `title`, `author`, `page_count`, `parse_status` |
-| `get_toc`          | `book_id`                                           | TOC tree: `title`, `page`, `level`, `children`             |
-| `get_section_text` | `book_id`, `section_title`, `start_page` (optional) | Section text plus a `next_page` cursor                     |
-| `get_pages`        | `book_id`, `from_page`, `to_page`                   | Text for an explicit page range                            |
-| `search_in_book`   | `book_id`, `query`                                  | Matches as `page_number` and line snippets                 |
-
-Behaviour worth knowing when calling the tools:
-
-- `get_section_text` ends a section at the page before the next same-or-higher-level
-  TOC entry (the last section runs to the end of the book), returns about ten pages per
-  call, and pages through longer sections with `next_page`.
-- Sections that share their start page with a sibling come back as that single page with
-  `is_partial: true` and a `note`, never as empty text.
-- Page text is joined with `--- p.N ---` separators; responses over roughly 100KB are cut
-  with a `[truncated: ...]` marker and `truncated: true`.
-- The route is registered for `POST` only. The frontend's `GET /{path...}` static route
-  conflicts with an all-methods `/mcp` pattern in Go's `ServeMux`, and streamable HTTP
-  clients send JSON-RPC exclusively over `POST`.
-
-Any client that accepts a URL plus headers can use it directly:
-
-```json
-{
-  "mcpServers": {
-    "ebook": {
-      "url": "https://${PLATFORM_HOST}:18094/mcp",
-      "headers": { "Authorization": "Bearer ${EBOOK_PB_TOKEN}" }
-    }
-  }
-}
-```
-
-For `pi`, put that block in a file and pass `--mcp-config <file>`; the adapter supports
-`"auth": "bearer"` with `"bearerTokenEnv": "EBOOK_PB_TOKEN"` instead of a literal header,
-and prefixes tool names with the server key (`ebook_list_books`, `ebook_get_toc`, ...).
-
-Because the token expires in 5 days, a `bearerTokenEnv` holding a static token goes
-stale silently. Point `bearerToken` at a command instead: a leading `!` marks it as a
-command, and the adapter re-runs it every time the server connects, so the token is
-always fresh:
-
-```json
-{
-  "mcpServers": {
-    "ebook": {
-      "url": "https://${PLATFORM_HOST}:18094/mcp",
-      "auth": "bearer",
-      "bearerToken": "!${HOME}/.config/mcp/ebook-token.sh",
-      "lifecycle": "lazy"
-    }
-  }
-}
-```
-
-where that script runs the `auth-with-password` call above and prints nothing but the
-token.
-
-Smoke test with `curl`. The session is stateful: capture the `Mcp-Session-Id` response
-header from `initialize` and echo it on every later call, or the server answers
-`404 Invalid session ID`:
-
-```bash
-# initialize, capturing the session id
-SID=$(curl -s -D - -o /dev/null -X POST https://${PLATFORM_HOST}:18094/mcp \
-  -H "Authorization: Bearer $EBOOK_PB_TOKEN" -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
-  | sed -n 's/^[Mm]cp-[Ss]ession-[Ii]d: *//p' | tr -d '\r')
-
-# any later call must echo it back
-curl -s -X POST https://${PLATFORM_HOST}:18094/mcp \
-  -H "Authorization: Bearer $EBOOK_PB_TOKEN" -H "Mcp-Session-Id: $SID" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-```
+- [x] Single-container Go + PocketBase + Vue 3 reader (PDF / EPUB / MOBI)
+- [x] Multi-arch Docker builds (`linux/amd64` + `linux/arm64`)
+- [x] Stateless Streamable HTTP MCP server + revocable personal API tokens (`obk_...`)
+- [x] Built-in **Ask Grok** reading companion + read/write notes via MCP
+- [ ] Streaming SSE responses & cross-book semantic search / RAG via Grok embeddings
+- [ ] Multimodal PDF figure & diagram explanation using Grok Vision on extracted illustrations
+- [ ] Spaced-repetition flashcards exported from highlights & notes
+- [ ] OPDS feed support for e-ink & mobile native readers
 
 ## Development
 
-Requirements:
-
-- Go
-- Node.js and npm
-- Task
-
-Useful commands:
+Requirements: Go 1.25+, Node.js 22+, and optionally [Task](https://taskfile.dev/).
 
 ```bash
 task setup       # install locked frontend and Go dependencies
-task doctor      # check the runtime environment without modifying it
-task dev         # run the frontend and backend in the foreground
-task bootstrap   # create collections and demo users
-task fmt:check   # verify frontend and Go formatting
-task lint        # run frontend, shell, and Go linters
-task typecheck   # run frontend type checking
-task test        # run frontend and backend tests
-task build       # build production frontend and backend artifacts
-task config      # validate manifest and merged Compose configuration
-task check       # run all checks above in the documented order
-task deploy:down # stop deployment without deleting persistent data
-task deploy:logs # show deployment logs
+task dev         # run the Vite frontend and Go PocketBase backend
+task check       # format, lint, typecheck, unit tests, build, and config validation
 ```
 
 Default accounts created on first startup:
@@ -304,30 +245,18 @@ User:  demo@e.co  / demo1234
 Admin: admin@e.co / admin123
 ```
 
-Change these credentials before exposing the service publicly. Existing accounts
-and an existing `.env` are not changed automatically.
-
 ## Repository layout
 
 ```text
-src/                         Vue frontend
-backend/cmd/ebook-pocketbase PocketBase Go extension
-pb_hooks/                    PocketBase hooks
-scripts/                     bootstrap and container scripts
-fonts/                       required CJK font asset for EPUB rendering
+src/                         Vue 3 + TypeScript + Tailwind frontend
+backend/cmd/ebook-pocketbase Go PocketBase server, parsers, Ask Grok API, and MCP server
+examples/grok-mcp/           Runnable Python & Node.js xAI Grok Remote MCP examples
+scripts/                     Bootstrap, doctor, and container helper scripts
+fonts/                       Bundled CJK fallback font for consistent EPUB rendering
+docs/                        Screenshots and platform deployment notes
 ```
 
-## Repository hygiene
+## Contributing & Security
 
-This repository intentionally excludes or ignores:
-
-- PocketBase runtime data under `.local/` and `backend/pb_data/`
-- Local environment files such as `.env`
-- Build outputs such as `dist/`
-- Dependency directories such as `node_modules/`
-- Local agent/runtime metadata such as `.omx/`, `.agents/`, and `omx_wiki/`
-- Generated backend binary outputs
-
-## Font asset
-
-`fonts/DroidSansFallback.ttf` is kept in the repository because EPUB/CJK rendering depends on it for consistent output across devices.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Licensed under
+[AGPL-3.0](LICENSE).
