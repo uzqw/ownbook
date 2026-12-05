@@ -1,11 +1,57 @@
-.PHONY: deploy
+CTL := cd backend && go run ./cmd/ownbook-ctl
+
+.PHONY: help setup doctor dev status fmt fmt-check lint typecheck test build config check deploy deploy-image deploy-down deploy-logs clean
+
+help:
+	@$(CTL) help
+
+setup:
+	@$(CTL) setup
+
+doctor:
+	@$(CTL) doctor
+
+dev:
+	@$(CTL) dev
+
+status:
+	@$(CTL) status
+
+fmt:
+	@$(CTL) fmt
+
+fmt-check:
+	@$(CTL) fmt-check
+
+lint:
+	@$(CTL) lint
+
+typecheck:
+	@$(CTL) typecheck
+
+test:
+	@$(CTL) test
+
+build:
+	@$(CTL) build
+
+config:
+	@$(CTL) config
+
+check:
+	@$(CTL) check
 
 deploy:
-	@if [ ! -f .env ]; then cp .env.example .env; chmod 600 .env; echo 'Created .env; review its credentials before exposing the service publicly.'; fi
-	@data_path=$$(./scripts/resolve-data-path.sh); \
-	builder_cache_path=$${DOCKER_BUILDER_CACHE_PATH:-$$(dirname "$$data_path")/docker-build-cache}; \
-	mkdir -p "$$data_path/tmp" "$$builder_cache_path"; \
-	chmod 0750 "$$data_path" "$$builder_cache_path"; \
-	chmod 1777 "$$data_path/tmp"; \
-	DOCKER_PB_DATA_PATH="$$data_path" DOCKER_BUILDER_CACHE_PATH="$$builder_cache_path" \
-	docker compose -p ownbook -f compose.yaml -f compose.build.yaml up -d --build
+	@$(CTL) deploy
+
+deploy-image:
+	@$(CTL) deploy-image
+
+deploy-down:
+	@$(CTL) deploy-down
+
+deploy-logs:
+	@$(CTL) deploy-logs
+
+clean:
+	@$(CTL) clean

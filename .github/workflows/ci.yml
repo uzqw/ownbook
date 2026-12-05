@@ -46,7 +46,7 @@ jobs:
         run: npm run build
 
   backend:
-    name: Backend (Go Format, Vet, Test, Build)
+    name: Backend & Native CLI (Go Format, Vet, Test, Build, Config)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -71,35 +71,16 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
-      - name: Go test
+      - name: Go test (server + CLI)
         working-directory: backend
         run: go test -race ./...
 
-      - name: Build backend binary (nocgo check)
-        working-directory: backend
-        run: CGO_ENABLED=0 GOOS=linux go build -tags nocgo -o /tmp/ownbook-test ./cmd/ebook-pocketbase
-
-  scripts:
-    name: Scripts & Compose Config
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Shellcheck
-        run: shellcheck scripts/*.sh
-
-      - name: Data path tests
-        run: ./scripts/test-data-path.sh
-
       - name: Validate manifest and Compose config
-        run: node scripts/validate-config.mjs
+        working-directory: backend
+        run: go run ./cmd/ownbook-ctl config
+
+      - name: Build binaries (nocgo check)
+        working-directory: backend
+        run: |
+          CGO_ENABLED=0 GOOS=linux go build -tags nocgo -o /tmp/ownbook-test ./cmd/ebook-pocketbase
+          CGO_ENABLED=0 GOOS=linux go build -o /tmp/ownbook-entrypoint-test ./cmd/ownbook-entrypoint

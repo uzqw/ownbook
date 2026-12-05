@@ -26,9 +26,7 @@ RUN --mount=type=cache,id=ownbook-apt-cache,target=/var/cache/apt,sharing=locked
 
 WORKDIR /app
 COPY fonts/ /app/fonts/
-COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
-  && mkdir -p /app/pb_data/tmp \
+RUN mkdir -p /app/pb_data/tmp \
   && chmod 1777 /app/pb_data/tmp
 
 # 1. Build frontend
@@ -42,7 +40,7 @@ COPY index.html tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.t
 COPY src ./src
 RUN npm run build
 
-# 2. Build Go backend
+# 2. Build Go backend and native entrypoint
 FROM ${GOLANG_IMAGE} AS backend-builder
 ARG APT_MIRROR
 ARG GOPROXY
@@ -67,7 +65,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY backend/ ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags='-s -w -extldflags "-static"' -o ebook-pocketbase ./cmd/ebook-pocketbase
+    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags='-s -w -extldflags "-static"' -o ebook-pocketbase ./cmd/ebook-pocketbase \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o ownbook-entrypoint ./cmd/ownbook-entrypoint
 
 # 3. Final runtime image
 FROM ${RUNTIME_IMAGE} AS runtime
@@ -83,8 +82,9 @@ ENV POCKETBASE_HOST=0.0.0.0 \
 WORKDIR /app
 COPY --from=frontend-builder /src/dist/ /app/dist/
 COPY --from=backend-builder /src/ebook-pocketbase /usr/local/bin/ebook-pocketbase
+COPY --from=backend-builder /src/ownbook-entrypoint /usr/local/bin/ownbook-entrypoint
 
 EXPOSE 18093
 VOLUME ["/app/pb_data"]
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENTRYPOINT ["ownbook-entrypoint"]
 CMD ["serve"]

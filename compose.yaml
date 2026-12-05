@@ -20,6 +20,7 @@ services:
       APP_USER_EMAIL: ${APP_USER_EMAIL:-demo@e.co}
       APP_USER_PASSWORD: ${APP_USER_PASSWORD:-demo1234}
       EPUB_RENDER_FONT: /app/fonts/DroidSansFallback.ttf
+      GUEST_LOGIN_ENABLED: ${GUEST_LOGIN_ENABLED:-true}
       XAI_API_KEY: ${XAI_API_KEY:-}
       XAI_API_BASE: ${XAI_API_BASE:-https://api.x.ai/v1}
       XAI_MODEL: ${XAI_MODEL:-grok-3-mini}
