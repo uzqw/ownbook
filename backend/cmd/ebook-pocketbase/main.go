@@ -282,6 +282,9 @@ func parseEPUBManifestAndSpine(opfPath string, data []byte) (map[string]string, 
 	ncxPath := ""
 	spineTOCID := ""
 	decoder := xml.NewDecoder(bytes.NewReader(data))
+	// See parseEPUBNavTOC: keep the same entity tolerance so one stray &nbsp; in the
+	// package document cannot wipe out the manifest, spine and TOC at once.
+	decoder.Entity = xml.HTMLEntity
 	for {
 		token, err := decoder.Token()
 		if err != nil {
@@ -328,6 +331,10 @@ func parseEPUBManifestAndSpine(opfPath string, data []byte) (map[string]string, 
 
 func parseEPUBNavTOC(navPath string, data []byte, pageByHref map[string]int) []tocItem {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
+	// Books converted from HTML/Word routinely carry HTML named entities such as
+	// &nbsp; or &mdash; without declaring them, which is not well-formed XML. Without
+	// this the decoder aborts on the first one and the whole TOC is lost.
+	decoder.Entity = xml.HTMLEntity
 	var items []tocItem
 	inTOC := false
 	navDepth := 0
@@ -407,6 +414,8 @@ func parseEPUBNCXTOC(ncxPath string, data []byte, pageByHref map[string]int) []t
 	}
 
 	decoder := xml.NewDecoder(bytes.NewReader(data))
+	// See parseEPUBNavTOC: tolerate undefined HTML entities instead of aborting.
+	decoder.Entity = xml.HTMLEntity
 	var items []tocItem
 	var stack []*ncxPoint
 
@@ -500,6 +509,8 @@ func parseEPUBTOC(bookBytes []byte) []tocItem {
 		if navData, ok := zipFileBytes(reader, navPath); ok {
 			if toc := parseEPUBNavTOC(navPath, navData, pageByHref); len(toc) > 0 {
 				return toc
+			} else {
+				log.Printf("epub toc: nav %q yielded no entries", navPath)
 			}
 		}
 	}
@@ -515,8 +526,13 @@ func parseEPUBTOC(bookBytes []byte) []tocItem {
 		if ncxData, ok := zipFileBytes(reader, ncxPath); ok {
 			if toc := parseEPUBNCXTOC(ncxPath, ncxData, pageByHref); len(toc) > 0 {
 				return toc
+			} else {
+				log.Printf("epub toc: ncx %q yielded no entries", ncxPath)
 			}
 		}
+	}
+	if ncxPath == "" && navPath == "" {
+		log.Printf("epub toc: no nav document or ncx found")
 	}
 	return nil
 }
