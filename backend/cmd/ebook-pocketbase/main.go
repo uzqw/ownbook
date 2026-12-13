@@ -940,6 +940,25 @@ func serveCachedFont(re *core.RequestEvent, fontPath string) error {
 	return re.Blob(http.StatusOK, "font/ttf", fontBytes)
 }
 
+// fontFamilyDeclRegexp matches a single CSS font-family declaration, including its
+// terminating semicolon, in inline styles or stylesheets.
+var fontFamilyDeclRegexp = regexp.MustCompile(`(?i)font-family\s*:\s*[^;}]+;?`)
+
+// stripFontFamilies removes every font-family declaration from markup or CSS.
+//
+// MuPDF's HTML engine does not fall back per glyph: a run whose font lacks CJK
+// coverage renders as blank boxes. Books scraped from the web routinely carry
+// inline styles such as font-family: "微软雅黑" — a Windows-only font — so those
+// runs resolve to a Latin-only serif and every Chinese glyph disappears while
+// digits keep rendering. Inline styles also win over the !important rule injected
+// below, so the declarations have to go before the CJK font can take effect.
+func stripFontFamilies(data []byte) []byte {
+	if !bytes.Contains(bytes.ToLower(data), []byte("font-family")) {
+		return data
+	}
+	return fontFamilyDeclRegexp.ReplaceAll(data, nil)
+}
+
 func injectEPUBRenderFont(bookBytes []byte) []byte {
 	fontPath := cjkRenderFontPath()
 	if fontPath == "" {
@@ -976,7 +995,11 @@ func injectEPUBRenderFont(bookBytes []byte) []byte {
 			seenFont = true
 		}
 		lowerName := strings.ToLower(file.Name)
+		if strings.HasSuffix(lowerName, ".css") {
+			data = stripFontFamilies(data)
+		}
 		if strings.HasSuffix(lowerName, ".xhtml") || strings.HasSuffix(lowerName, ".html") || strings.HasSuffix(lowerName, ".htm") {
+			data = stripFontFamilies(data)
 			fontURL, err := filepath.Rel(filepath.Dir(file.Name), fontName)
 			if err != nil {
 				fontURL = fontName
